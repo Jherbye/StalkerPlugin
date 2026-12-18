@@ -39,6 +39,7 @@ weights:
   ambient: 25
   figure: 10
   mimic: 6
+  host: 5
   torches: 5
 
 events:
@@ -85,8 +86,13 @@ events:
     # auto = Citizens NPC if Citizens is installed (works for Bedrock/Geyser),
     #        otherwise the Java-only Mannequin.   citizens | mannequin to force one.
     mode: auto
-    citizens-skin: "Herobrine"                # Mojang account name whose skin it wears
-    citizens-name: "Stalker"                  # internal NPC name (nameplate is hidden)
+    citizens-skin: "imstillnotdead"                # Mojang account name whose skin it wears
+    hide-name: true                           # no name tag at all (uses a blank name; works on Bedrock too)
+    citizens-name: "Stalker"                  # only used if hide-name is false
+    # The Stalker's own skin. Get the two values by uploading a 64x64 skin PNG at https://mineskin.org
+    # (copy "texture value" and "signature"). Leave empty to use citizens-skin above.
+    citizens-skin-texture: ""
+    citizens-skin-signature: ""
     distance: { min: 22.0, max: 40.0 }
     angle-degrees: { min: 25, max: 85 }       # off to the side of where you look
     max-seconds: 25
@@ -115,6 +121,24 @@ events:
     copy-armor: true
     copy-hand-item: false
     rotate-clip: true                         # play the movement in a random direction
+
+  # The Borrowed Mob: a distant villager freezes, turns to face you, and two white eyes light up in
+  # its head (particles only you can see). Stare at it or get close and it lets go.
+  # Note: the mob is frozen for everyone for a few seconds, and is always released afterwards.
+  host:
+    mobs: [VILLAGER]                          # add more, e.g. [VILLAGER, ZOMBIE, COW]
+    distance: { min: 12.0, max: 40.0 }
+    require-line-of-sight: true
+    skip-named-mobs: true                     # never touches named mobs or pets
+    max-seconds: 12
+    eyes-delay-ticks: 20                      # it freezes first, the eyes light up after this
+    eye-style: END_ROD                        # END_ROD = glowing white slits (works on Bedrock); DUST = tiny white dots
+    eye-dust-size: 0.6
+    release-distance: 7.0
+    vanish-on-look: true
+    look-angle-degrees: 12
+    look-ticks: 40
+    mute-mob: true                            # stops villager "hmm" sounds while borrowed
 
   # Nearby torches look like redstone torches (client-side only, nothing changes
   # in the world). They go back to normal after a while.

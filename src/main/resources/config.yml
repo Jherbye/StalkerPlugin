@@ -38,6 +38,7 @@ weights:
   footsteps: 25
   ambient: 25
   figure: 10
+  mimic: 6
   torches: 5
 
 events:
@@ -81,6 +82,11 @@ events:
 
   # A figure that only this player can see, far away, that isn't real.
   figure:
+    # auto = Citizens NPC if Citizens is installed (works for Bedrock/Geyser),
+    #        otherwise the Java-only Mannequin.   citizens | mannequin to force one.
+    mode: auto
+    citizens-skin: "Herobrine"                # Mojang account name whose skin it wears
+    citizens-name: "Stalker"                  # internal NPC name (nameplate is hidden)
     distance: { min: 22.0, max: 40.0 }
     angle-degrees: { min: 25, max: 85 }       # off to the side of where you look
     max-seconds: 25
@@ -91,6 +97,25 @@ events:
     face-player: true
     require-open-sky-nearby: false
 
+  # It copies someone you spend time with, but only while they're offline or far
+  # away from you: their skin, their armor, a few seconds of their real movement.
+  # Then it stands and looks at you. No chat, no join message. Needs Citizens.
+  mimic:
+    distance: { min: 18.0, max: 32.0 }
+    angle-degrees: { min: 20, max: 70 }
+    clip-seconds: { min: 2, max: 5 }          # how much of their movement it replays
+    hold-seconds: 1.5                         # how long it stares after the clip
+    min-away-distance: 80.0                   # friend counts as "gone" beyond this (or offline)
+    vanish-distance: 8.0
+    vanish-on-look: true
+    look-angle-degrees: 8
+    look-ticks: 30
+    require-skin: true                        # only copy players whose skin was captured (else it would wear the default skin)
+    lookup-skin-by-name: true                 # no saved skin? look it up by player name (normal-looking names only)
+    copy-armor: true
+    copy-hand-item: false
+    rotate-clip: true                         # play the movement in a random direction
+
   # Nearby torches look like redstone torches (client-side only, nothing changes
   # in the world). They go back to normal after a while.
   torches:
@@ -100,3 +125,15 @@ events:
     redstone-lit: false                       # false = unlit redstone torch (looks "dead")
     stagger-ticks: 10                         # delay between each torch changing
     revert-seconds: { min: 8, max: 30 }
+
+# What the Stalker learns (stored in plugins/Stalker/memory.yml).
+# It stores: time spent near each other, last skin + armor, and a few seconds of
+# movement as RELATIVE offsets (no world coordinates). It never records chat.
+# Players with the immune permission are never learned or copied (their opt-out).
+memory:
+  enabled: true
+  bond-radius: 32.0                           # "near each other" means within this many blocks
+  min-bond-seconds: 1200                      # 20 min together before it knows them
+  decay-per-day: 0.92                         # bonds fade if you stop playing together
+  buffer-seconds: 12                          # recent movement kept in RAM
+  save-minutes: 5

@@ -44,9 +44,14 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
         var cmd = getCommand("stalker");
         if (cmd != null) { cmd.setExecutor(this); cmd.setTabCompleter(this); }
         startLoop();
+        BorrowedMob.init(this);
         memory = new Memory(getDataFolder(), getLogger());
         memory.load();
         getServer().getPluginManager().registerEvents(this, this);
+        // release any mob that was left frozen by a crash/restart
+        Bukkit.getScheduler().runTask(this, () -> {
+            for (World w : Bukkit.getWorlds()) for (org.bukkit.entity.Entity e : w.getEntities()) BorrowedMob.restoreIfFrozen(e);
+        });
         memLoop = Bukkit.getScheduler().runTaskTimer(this, this::memoryTick, 20L, 2L);
     }
 
@@ -54,6 +59,7 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
     public void onDisable() {
         if (loop != null) loop.cancel();
         if (memLoop != null) memLoop.cancel();
+        BorrowedMob.releaseAll();
         if (memory != null) {
             for (Player p : Bukkit.getOnlinePlayers()) if (trackable(p)) memory.onQuit(p, 50);
             memory.save();
@@ -191,6 +197,7 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
             case "ambient" -> ambient(p, c);
             case "figure" -> { figure(p, c); }
             case "mimic" -> { mimic(p, c, false); }
+            case "host" -> { host(p, c); }
             case "torches" -> torches(p, c);
         }
     }
@@ -505,6 +512,22 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
         return "about " + Math.round(dist) + " blocks away, " + side;
     }
 
+    // ───────────────────────── host: a villager (or other mob) borrowed by the Stalker ─────────────────────────
+
+    /** Returns the borrowed mob, or null (with figureFailReason set). */
+    private org.bukkit.entity.LivingEntity host(Player p, ConfigurationSection c) {
+        if (hasFigure.contains(p.getUniqueId())) { figureFailReason = "you already have a figure out there"; return null; }
+        org.bukkit.entity.LivingEntity m = BorrowedMob.start(this, p, c, rng, () -> hasFigure.remove(p.getUniqueId()));
+        if (m == null) { figureFailReason = BorrowedMob.lastFail; return null; }
+        hasFigure.add(p.getUniqueId());
+        return m;
+    }
+
+    @EventHandler
+    public void onEntitiesLoad(org.bukkit.event.world.EntitiesLoadEvent e) {
+        for (org.bukkit.entity.Entity en : e.getEntities()) BorrowedMob.restoreIfFrozen(en);
+    }
+
     // ───────────────────────── torches → redstone torches (client-side) ─────────────────────────
 
     private void torches(Player p, ConfigurationSection c) {
@@ -617,10 +640,10 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
         }
         if (a[0].equalsIgnoreCase("test")) {
             if (!(s instanceof Player p)) { s.sendMessage("Run this in-game as a player."); return true; }
-            if (a.length < 2) { p.sendMessage("§cUsage: /stalker test <footsteps|ambient|figure|mimic|torches>"); return true; }
+            if (a.length < 2) { p.sendMessage("§cUsage: /stalker test <footsteps|ambient|figure|mimic|host|torches>"); return true; }
             String event = a[1].toLowerCase();
             ConfigurationSection c = getConfig().getConfigurationSection("events." + event);
-            if (c == null) { p.sendMessage("§cUnknown event '" + event + "'. Use footsteps, ambient, figure, mimic or torches."); return true; }
+            if (c == null) { p.sendMessage("§cUnknown event '" + event + "'. Use footsteps, ambient, figure, mimic, host or torches."); return true; }
             if (event.equals("figure")) {
                 Location at = figure(p, c);
                 if (at == null) { p.sendMessage("§c[Stalker] Figure did not spawn: " + figureFailReason + "."); return true; }
@@ -629,6 +652,15 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
                         + " §a- " + where(p, at) + ".");
                 p.sendMessage("§7It disappears if you stare at it or get too close.");
                 if (!citizensNote.isEmpty()) p.sendMessage("§e[Stalker] Citizens was not used: " + citizensNote + ".");
+                return true;
+            }
+            if (event.equals("host")) {
+                org.bukkit.entity.LivingEntity m = host(p, c);
+                if (m == null) { p.sendMessage("§c[Stalker] Nothing was borrowed: " + figureFailReason + "."); return true; }
+                Location at = m.getLocation();
+                p.sendMessage("§a[Stalker] Borrowed a §f" + m.getType().name().toLowerCase(Locale.ROOT) + "§a at §f"
+                        + at.getBlockX() + ", " + at.getBlockY() + ", " + at.getBlockZ() + " §a- " + where(p, at) + ".");
+                p.sendMessage("§7Its eyes light up in about a second. It lets go if you stare at it or get close.");
                 return true;
             }
             if (event.equals("mimic")) {
@@ -656,7 +688,7 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
     @Override
     public List<String> onTabComplete(CommandSender s, Command cmd, String alias, String[] a) {
         if (a.length == 1) return List.of("reload", "test", "memory");
-        if (a.length == 2 && a[0].equalsIgnoreCase("test")) return List.of("footsteps", "ambient", "figure", "mimic", "torches");
+        if (a.length == 2 && a[0].equalsIgnoreCase("test")) return List.of("footsteps", "ambient", "figure", "mimic", "host", "torches");
         return List.of();
     }
 }

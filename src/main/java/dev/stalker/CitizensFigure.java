@@ -80,6 +80,21 @@ final class CitizensFigure implements FigureHandle {
      */
     static FigureHandle create(StalkerPlugin plugin, Player viewer, Location at, ConfigurationSection c,
                                Memory.Profile prof, boolean copyArmor, boolean copyHand) {
+        // hide-name: use a blank name so no name tag shows (Java AND Bedrock); fall back to a normal name if Citizens refuses it.
+        boolean hide = plugin.getConfig().getBoolean("events.figure.hide-name", true);
+        java.util.List<String> names = hide
+                ? java.util.List.of(" ", "Stalker")
+                : java.util.List.of(plugin.getConfig().getString("events.figure.citizens-name", "Stalker"));
+        for (String n : names) {
+            FigureHandle f = createWithName(plugin, viewer, at, c, prof, copyArmor, copyHand, n);
+            if (f != null) return f;
+        }
+        return null;
+    }
+
+    private static FigureHandle createWithName(StalkerPlugin plugin, Player viewer, Location at, ConfigurationSection c,
+                                               Memory.Profile prof, boolean copyArmor, boolean copyHand, String name) {
+        Object npcRef = null;
         try {
             Plugin citizens = Bukkit.getPluginManager().getPlugin("Citizens");
             if (citizens == null || !citizens.isEnabled()) return null;
@@ -88,9 +103,9 @@ final class CitizensFigure implements FigureHandle {
             Class<?> regIface = Class.forName("net.citizensnpcs.api.npc.NPCRegistry", true, cl);
             Class<?> npcIface = Class.forName("net.citizensnpcs.api.npc.NPC", true, cl);
 
-            String name = c.getString("citizens-name", "Stalker");
             Object npc = regIface.getMethod("createNPC", EntityType.class, String.class)
                     .invoke(reg, EntityType.PLAYER, name);
+            npcRef = npc;
 
             Method getOrAddTrait = npcIface.getMethod("getOrAddTrait", Class.class);
 
@@ -102,14 +117,21 @@ final class CitizensFigure implements FigureHandle {
                     skinTrait.getMethod("setSkinPersistent", String.class, String.class, String.class)
                             .invoke(st, prof.name, prof.skinSignature, prof.skinValue);
                 } else {
-                    // No saved texture (cracked / Floodgate): look up the player's name if it looks like a real
-                    // account name, otherwise fall back to the generic figure skin.
-                    String skin = prof != null ? plugin.getConfig().getString("events.figure.citizens-skin", "Herobrine")
-                            : c.getString("citizens-skin", "Herobrine");
-                    if (prof != null && c.getBoolean("lookup-skin-by-name", true) && prof.hasSkin(true))
-                        skin = prof.name;
-                    if (skin != null && !skin.isBlank())
-                        skinTrait.getMethod("setSkinName", String.class).invoke(st, skin);
+                    // The Stalker's own skin (texture + signature from mineskin.org), if configured.
+                    String tex = plugin.getConfig().getString("events.figure.citizens-skin-texture", "");
+                    String sig = plugin.getConfig().getString("events.figure.citizens-skin-signature", "");
+                    boolean lookup = prof != null && c.getBoolean("lookup-skin-by-name", true) && prof.hasSkin(true);
+                    if (!lookup && tex != null && sig != null && !tex.isBlank() && !sig.isBlank()) {
+                        skinTrait.getMethod("setSkinPersistent", String.class, String.class, String.class)
+                                .invoke(st, "stalker", sig.trim(), tex.trim());
+                    } else {
+                        // No saved texture (cracked / Floodgate): look up the player's name if it looks like a real
+                        // account name, otherwise fall back to the generic figure skin.
+                        String skin = plugin.getConfig().getString("events.figure.citizens-skin", "Herobrine");
+                        if (lookup) skin = prof.name;
+                        if (skin != null && !skin.isBlank())
+                            skinTrait.getMethod("setSkinName", String.class).invoke(st, skin);
+                    }
                 }
             } catch (Throwable t) {
                 plugin.getLogger().warning("Could not set Citizens skin: " + t);
@@ -165,11 +187,23 @@ final class CitizensFigure implements FigureHandle {
                 lastError = "Citizens could not spawn the NPC at that spot";
                 return null;
             }
-            return new CitizensFigure(npc, npcIface);
+            CitizensFigure fig = new CitizensFigure(npc, npcIface);
+            try {   // re-apply after spawn, in case the spawn reset it
+                Object data = npcIface.getMethod("data").invoke(npc);
+                Class.forName("net.citizensnpcs.api.npc.MetadataStore", true, cl)
+                        .getMethod("set", String.class, Object.class).invoke(data, "nameplate-visible", false);
+                Entity e = fig.entity();
+                if (e != null) e.setCustomNameVisible(false);
+            } catch (Throwable ignored) { }
+            return fig;
         } catch (Throwable t) {
             Throwable root = (t instanceof java.lang.reflect.InvocationTargetException ite && ite.getCause() != null)
                     ? ite.getCause() : t;
             lastError = root.toString();
+            try {
+                if (npcRef != null)
+                    Class.forName("net.citizensnpcs.api.npc.NPC", true, cl).getMethod("destroy").invoke(npcRef);
+            } catch (Throwable ignored) { }
             plugin.getLogger().log(java.util.logging.Level.WARNING, "Citizens figure failed (check your Citizens version)", root);
             return null;
         }

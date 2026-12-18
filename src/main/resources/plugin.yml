@@ -1,5 +1,5 @@
 name: Stalker
-version: 1.0.0
+version: 1.0.3
 main: dev.stalker.StalkerPlugin
 api-version: '26.1'
 description: Silent night-time horror. Something is watching.

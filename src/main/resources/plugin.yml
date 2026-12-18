@@ -3,10 +3,11 @@ version: 1.0.0
 main: dev.stalker.StalkerPlugin
 api-version: '26.1'
 description: Silent night-time horror. Something is watching.
+softdepend: [Citizens, SkinsRestorer]
 commands:
   stalker:
     description: Admin controls (reload / test)
-    usage: /stalker <reload|test <footsteps|ambient|figure|torches>>
+    usage: /stalker <reload|memory|test <footsteps|ambient|figure|mimic|torches>>
     permission: stalker.admin
 permissions:
   stalker.admin:

@@ -96,7 +96,7 @@ final class CitizensFigure implements FigureHandle {
 
             // Skin: the copied player's exact skin if we have it, else a Mojang account name.
             try {
-                Class<?> skinTrait = Class.forName("net.citizensnpcs.trait.SkinTrait", true, cl);
+                Class<?> skinTrait = findClass(citizens, "SkinTrait", "net.citizensnpcs.trait.SkinTrait");
                 Object st = getOrAddTrait.invoke(npc, skinTrait);
                 if (prof != null && prof.skinValue != null && prof.skinSignature != null) {
                     skinTrait.getMethod("setSkinPersistent", String.class, String.class, String.class)
@@ -118,8 +118,8 @@ final class CitizensFigure implements FigureHandle {
             // Gear: copy what the real player was wearing.
             if (prof != null && (copyArmor || copyHand)) {
                 try {
-                    Class<?> eqClass = Class.forName("net.citizensnpcs.api.trait.trait.Equipment", true, cl);
-                    Class<?> slotClass = Class.forName("net.citizensnpcs.api.trait.trait.Equipment$EquipmentSlot", true, cl);
+                    Class<?> eqClass = findClass(citizens, "Equipment", "net.citizensnpcs.api.trait.trait.Equipment");
+                    Class<?> slotClass = Class.forName(eqClass.getName() + "$EquipmentSlot", true, cl);
                     Object eq = getOrAddTrait.invoke(npc, eqClass);
                     Method set = eqClass.getMethod("set", slotClass, ItemStack.class);
                     if (copyArmor) {
@@ -143,7 +143,8 @@ final class CitizensFigure implements FigureHandle {
             } catch (Throwable ignored) { }
 
             // Invisible to everyone except the haunted player.
-            Class<?> visTrait = Class.forName("net.citizensnpcs.trait.VisibilityTrait", true, cl);
+            Class<?> visTrait = findClass(citizens, "VisibilityTrait", "net.citizensnpcs.trait.VisibilityTrait",
+                    "net.citizensnpcs.api.trait.trait.VisibilityTrait");
             Object vt = getOrAddTrait.invoke(npc, visTrait);
             visTrait.getMethod("setVisible", boolean.class).invoke(vt, false);
             visTrait.getMethod("showToPlayer", Player.class).invoke(vt, viewer);
@@ -162,6 +163,28 @@ final class CitizensFigure implements FigureHandle {
             plugin.getLogger().log(java.util.logging.Level.WARNING, "Citizens figure failed (check your Citizens version)", root);
             return null;
         }
+    }
+
+    /**
+     * Finds a Citizens class even if it moved between versions: try the known names first,
+     * then search Citizens' own jar for a class with that simple name.
+     */
+    private static Class<?> findClass(Plugin citizens, String simple, String... candidates) throws ClassNotFoundException {
+        for (String n : candidates) {
+            try { return Class.forName(n, true, cl); } catch (ClassNotFoundException ignored) { }
+        }
+        try {
+            java.net.URL loc = citizens.getClass().getProtectionDomain().getCodeSource().getLocation();
+            try (java.util.jar.JarFile jf = new java.util.jar.JarFile(new java.io.File(loc.toURI()))) {
+                for (var en = jf.entries(); en.hasMoreElements(); ) {
+                    String name = en.nextElement().getName();
+                    if (name.endsWith("/" + simple + ".class")) {
+                        return Class.forName(name.substring(0, name.length() - 6).replace('/', '.'), true, cl);
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        throw new ClassNotFoundException(simple + " was not found in this Citizens version");
     }
 
     private static void equip(Object eq, Method set, Class<?> slotClass, String slot, ItemStack item) throws Exception {

@@ -7,6 +7,7 @@ import org.bukkit.block.data.Directional;
 import org.bukkit.block.data.Lightable;
 import org.bukkit.command.*;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -39,6 +40,7 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        updateConfig();
         var cmd = getCommand("stalker");
         if (cmd != null) { cmd.setExecutor(this); cmd.setTabCompleter(this); }
         startLoop();
@@ -65,6 +67,61 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
             for (var t : e.getValue().entrySet()) p.sendBlockChange(t.getKey(), t.getKey().getBlock().getBlockData());
         }
         fakedTorches.clear();
+    }
+
+    // ───────────────────────── config auto-update ─────────────────────────
+
+    /**
+     * Adds any options that are missing from the server's config.yml (new in an update) and keeps
+     * everything the owner already changed. A timestamped backup is saved first. Returns how many were added.
+     */
+    private int updateConfig() {
+        try (java.io.InputStream in = getResource("config.yml")) {
+            if (in == null) return 0;
+            org.bukkit.configuration.file.YamlConfiguration def = org.bukkit.configuration.file.YamlConfiguration
+                    .loadConfiguration(new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
+            FileConfiguration cfg = getConfig();
+
+            List<String> missing = new ArrayList<>();
+            for (String key : def.getKeys(true)) {
+                if (def.isConfigurationSection(key)) continue;           // only real values
+                if (cfg.contains(key, true)) continue;                    // owner already has it
+                // If the owner turned a parent into a plain value (e.g. "distance: 30"), don't overwrite it.
+                boolean blocked = false;
+                String[] parts = key.split("\\.");
+                StringBuilder path = new StringBuilder();
+                for (int i = 0; i < parts.length - 1; i++) {
+                    if (i > 0) path.append('.');
+                    path.append(parts[i]);
+                    if (cfg.contains(path.toString(), true) && !(cfg.get(path.toString()) instanceof ConfigurationSection)) {
+                        blocked = true;
+                        break;
+                    }
+                }
+                if (!blocked) missing.add(key);
+            }
+            if (missing.isEmpty()) return 0;
+
+            java.io.File f = new java.io.File(getDataFolder(), "config.yml");
+            if (f.exists()) {
+                String stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+                java.nio.file.Files.copy(f.toPath(), new java.io.File(getDataFolder(), "config-backup-" + stamp + ".yml").toPath());
+            }
+            for (String key : missing) {
+                cfg.set(key, def.get(key));
+                try {
+                    cfg.setComments(key, def.getComments(key));
+                    cfg.setInlineComments(key, def.getInlineComments(key));
+                } catch (Throwable ignored) { }
+            }
+            saveConfig();
+            getLogger().info("Config updated: added " + missing.size() + " new option(s) (your old config was backed up). New: "
+                    + String.join(", ", missing.subList(0, Math.min(6, missing.size()))) + (missing.size() > 6 ? ", ..." : ""));
+            return missing.size();
+        } catch (Exception e) {
+            getLogger().warning("Could not update config.yml: " + e.getMessage());
+            return 0;
+        }
     }
 
     private void startLoop() {
@@ -538,9 +595,10 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
         if (a.length == 0) return false;
         if (a[0].equalsIgnoreCase("reload")) {
             reloadConfig();
+            int added = updateConfig();
             startLoop();
             nextRoll.clear();
-            s.sendMessage("Stalker config reloaded.");
+            s.sendMessage("Stalker config reloaded." + (added > 0 ? " Added " + added + " new option(s) from this update." : ""));
             return true;
         }
         if (a[0].equalsIgnoreCase("memory")) {

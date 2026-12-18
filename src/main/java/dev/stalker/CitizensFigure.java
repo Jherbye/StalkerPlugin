@@ -19,7 +19,7 @@ import java.lang.reflect.Method;
  * Figure made from a Citizens player-NPC. Works for Java AND Bedrock (Geyser)
  * players. Uses reflection so Stalker builds without the Citizens jar, and an
  * anonymous (in-memory) registry so nothing is ever saved to Citizens' npcs.yml.
- * Only the haunted player is allowed to see the NPC (VisibilityTrait).
+ * Only the haunted player is allowed to see the NPC (PlayerFilter allowlist).
  */
 final class CitizensFigure implements FigureHandle {
 
@@ -143,11 +143,21 @@ final class CitizensFigure implements FigureHandle {
             } catch (Throwable ignored) { }
 
             // Invisible to everyone except the haunted player.
-            Class<?> visTrait = findClass(citizens, "VisibilityTrait", "net.citizensnpcs.trait.VisibilityTrait",
-                    "net.citizensnpcs.api.trait.trait.VisibilityTrait");
-            Object vt = getOrAddTrait.invoke(npc, visTrait);
-            visTrait.getMethod("setVisible", boolean.class).invoke(vt, false);
-            visTrait.getMethod("showToPlayer", Player.class).invoke(vt, viewer);
+            // Newer Citizens (2.0.4x): PlayerFilter trait in allowlist mode. Older: VisibilityTrait.
+            Class<?> filterCls = null;
+            try { filterCls = Class.forName("net.citizensnpcs.api.trait.trait.PlayerFilter", true, cl); }
+            catch (ClassNotFoundException ignored) { }
+            if (filterCls != null) {
+                Object filter = getOrAddTrait.invoke(npc, filterCls);
+                filterCls.getMethod("setAllowlist").invoke(filter);
+                filterCls.getMethod("addPlayer", java.util.UUID.class).invoke(filter, viewer.getUniqueId());
+            } else {
+                Class<?> visTrait = findClass(citizens, "VisibilityTrait", "net.citizensnpcs.trait.VisibilityTrait");
+                Object vt = getOrAddTrait.invoke(npc, visTrait);
+                visTrait.getMethod("setVisible", boolean.class).invoke(vt, false);
+                visTrait.getMethod("showToPlayer", Player.class).invoke(vt, viewer);
+            }
+            // (If neither exists an exception is thrown above, so the NPC is never spawned visible to everyone.)
 
             boolean ok = (boolean) npcIface.getMethod("spawn", Location.class).invoke(npc, at);
             if (!ok) {

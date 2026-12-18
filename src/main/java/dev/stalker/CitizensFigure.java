@@ -23,6 +23,9 @@ import java.lang.reflect.Method;
  */
 final class CitizensFigure implements FigureHandle {
 
+    /** Last reason Citizens could not be used (shown by /stalker test). */
+    static String lastError = "";
+
     private static Object registry;
     private static ClassLoader cl;
 
@@ -37,6 +40,13 @@ final class CitizensFigure implements FigureHandle {
     static boolean available() {
         Plugin c = Bukkit.getPluginManager().getPlugin("Citizens");
         return c != null && c.isEnabled();
+    }
+
+    static String unavailableReason() {
+        Plugin c = Bukkit.getPluginManager().getPlugin("Citizens");
+        if (c == null) return "Citizens is not installed";
+        if (!c.isEnabled()) return "Citizens is installed but NOT enabled (it failed to start; check the startup console for its error)";
+        return "";
     }
 
     private static synchronized Object registry(Plugin citizens) throws Exception {
@@ -141,11 +151,15 @@ final class CitizensFigure implements FigureHandle {
             boolean ok = (boolean) npcIface.getMethod("spawn", Location.class).invoke(npc, at);
             if (!ok) {
                 npcIface.getMethod("destroy").invoke(npc);
+                lastError = "Citizens could not spawn the NPC at that spot";
                 return null;
             }
             return new CitizensFigure(npc, npcIface);
         } catch (Throwable t) {
-            plugin.getLogger().warning("Citizens figure failed, check your Citizens version: " + t);
+            Throwable root = (t instanceof java.lang.reflect.InvocationTargetException ite && ite.getCause() != null)
+                    ? ite.getCause() : t;
+            lastError = root.toString();
+            plugin.getLogger().log(java.util.logging.Level.WARNING, "Citizens figure failed (check your Citizens version)", root);
             return null;
         }
     }

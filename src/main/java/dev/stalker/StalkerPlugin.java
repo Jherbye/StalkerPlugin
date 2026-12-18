@@ -29,6 +29,7 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
     private BukkitTask loop;
     private String figureFailReason = "";
     private String figureBackend = "";
+    private String citizensNote = "";
     private Memory memory;
     private BukkitTask memLoop;
     private int memTick = 0;
@@ -224,7 +225,7 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
         if (c.getBoolean("require-open-sky-nearby", false) && g.getWorld().getHighestBlockYAt(g) > g.getBlockY() + 1) { figureFailReason = "the chosen spot is under cover and require-open-sky-nearby is on"; return null; }
 
         FigureHandle m = spawnFigure(p, g, c);
-        if (m == null) { figureFailReason = "the figure could not be spawned (check the console for a Citizens warning)"; return null; }
+        if (m == null) { figureFailReason = "the figure could not be spawned (" + citizensNote + ")"; return null; }
         figures.add(m);
         hasFigure.add(p.getUniqueId());
 
@@ -261,10 +262,15 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
     /** Citizens NPC if available (works for Geyser/Bedrock), else Java-only Mannequin. */
     private FigureHandle spawnFigure(Player p, Location g, ConfigurationSection c) {
         String mode = c.getString("mode", "auto").toLowerCase(Locale.ROOT);
-        boolean citizens = mode.equals("citizens") || (mode.equals("auto") && CitizensFigure.available());
-        if (citizens) {
-            FigureHandle f = CitizensFigure.create(this, p, g, c);
-            if (f != null) { figureBackend = "Citizens NPC"; return f; }
+        citizensNote = "";
+        if (mode.equals("citizens") || mode.equals("auto")) {
+            if (!CitizensFigure.available()) {
+                citizensNote = CitizensFigure.unavailableReason();
+            } else {
+                FigureHandle f = CitizensFigure.create(this, p, g, c);
+                if (f != null) { figureBackend = "Citizens NPC"; return f; }
+                citizensNote = "Citizens failed: " + CitizensFigure.lastError;
+            }
             if (mode.equals("citizens")) return null;   // forced mode, don't silently fall back
         }
         figureBackend = "Mannequin (Java only)";
@@ -330,7 +336,7 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
     /** Returns where the mimic spawned, or null (with figureFailReason set). */
     private Location mimic(Player p, ConfigurationSection c, boolean testing) {
         if (memory == null || !memOn()) { figureFailReason = "memory is disabled in the config"; return null; }
-        if (!CitizensFigure.available()) { figureFailReason = "mimic needs the Citizens plugin"; return null; }
+        if (!CitizensFigure.available()) { figureFailReason = "mimic needs Citizens: " + CitizensFigure.unavailableReason(); return null; }
         if (hasFigure.contains(p.getUniqueId())) { figureFailReason = "you already have a figure out there"; return null; }
 
         double minBond = testing ? 1 : getConfig().getDouble("memory.min-bond-seconds", 1200);
@@ -378,7 +384,7 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
 
         FigureHandle f = CitizensFigure.create(this, p, g, c, prof,
                 c.getBoolean("copy-armor", true), c.getBoolean("copy-hand-item", false));
-        if (f == null) { figureFailReason = "the NPC could not be spawned (check the console for a Citizens warning)"; return null; }
+        if (f == null) { figureFailReason = "the NPC could not be spawned (" + CitizensFigure.lastError + ")"; return null; }
         figureBackend = "Citizens NPC copying " + prof.name;
         figures.add(f);
         hasFigure.add(p.getUniqueId());
@@ -564,6 +570,7 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
                         + at.getBlockX() + ", " + at.getBlockY() + ", " + at.getBlockZ()
                         + " §a- " + where(p, at) + ".");
                 p.sendMessage("§7It disappears if you stare at it or get too close.");
+                if (!citizensNote.isEmpty()) p.sendMessage("§e[Stalker] Citizens was not used: " + citizensNote + ".");
                 return true;
             }
             if (event.equals("mimic")) {

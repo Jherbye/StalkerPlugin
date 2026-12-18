@@ -1,0 +1,202 @@
+package dev.stalker;
+
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.World;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
+
+import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.inventory.ItemStack;
+
+import java.lang.reflect.Method;
+
+/**
+ * Figure made from a Citizens player-NPC. Works for Java AND Bedrock (Geyser)
+ * players. Uses reflection so Stalker builds without the Citizens jar, and an
+ * anonymous (in-memory) registry so nothing is ever saved to Citizens' npcs.yml.
+ * Only the haunted player is allowed to see the NPC (VisibilityTrait).
+ */
+final class CitizensFigure implements FigureHandle {
+
+    private static Object registry;
+    private static ClassLoader cl;
+
+    private final Object npc;
+    private final Class<?> npcClass;
+
+    private CitizensFigure(Object npc, Class<?> npcClass) {
+        this.npc = npc;
+        this.npcClass = npcClass;
+    }
+
+    static boolean available() {
+        Plugin c = Bukkit.getPluginManager().getPlugin("Citizens");
+        return c != null && c.isEnabled();
+    }
+
+    private static synchronized Object registry(Plugin citizens) throws Exception {
+        if (registry == null) {
+            cl = citizens.getClass().getClassLoader();
+            Class<?> api = Class.forName("net.citizensnpcs.api.CitizensAPI", true, cl);
+            Class<?> storeIface = Class.forName("net.citizensnpcs.api.npc.NPCDataStore", true, cl);
+            Class<?> memStore = Class.forName("net.citizensnpcs.api.npc.MemoryNPCDataStore", true, cl);
+            Object store = memStore.getConstructor().newInstance();
+            registry = api.getMethod("createAnonymousNPCRegistry", storeIface).invoke(null, store);
+        }
+        return registry;
+    }
+
+    /** Destroys every NPC Stalker made. Call from onDisable. */
+    static synchronized void shutdown() {
+        if (registry == null) return;
+        try {
+            Class<?> regIface = Class.forName("net.citizensnpcs.api.npc.NPCRegistry", true, cl);
+            regIface.getMethod("deregisterAll").invoke(registry);
+        } catch (Throwable ignored) { }
+        registry = null;
+    }
+
+    static FigureHandle create(StalkerPlugin plugin, Player viewer, Location at, ConfigurationSection c) {
+        return create(plugin, viewer, at, c, null, true, false);
+    }
+
+    /**
+     * @param prof        null = generic figure; otherwise copy this player's skin (and gear)
+     */
+    static FigureHandle create(StalkerPlugin plugin, Player viewer, Location at, ConfigurationSection c,
+                               Memory.Profile prof, boolean copyArmor, boolean copyHand) {
+        try {
+            Plugin citizens = Bukkit.getPluginManager().getPlugin("Citizens");
+            if (citizens == null || !citizens.isEnabled()) return null;
+            Object reg = registry(citizens);
+
+            Class<?> regIface = Class.forName("net.citizensnpcs.api.npc.NPCRegistry", true, cl);
+            Class<?> npcIface = Class.forName("net.citizensnpcs.api.npc.NPC", true, cl);
+
+            String name = c.getString("citizens-name", "Stalker");
+            Object npc = regIface.getMethod("createNPC", EntityType.class, String.class)
+                    .invoke(reg, EntityType.PLAYER, name);
+
+            Method getOrAddTrait = npcIface.getMethod("getOrAddTrait", Class.class);
+
+            // Skin: the copied player's exact skin if we have it, else a Mojang account name.
+            try {
+                Class<?> skinTrait = Class.forName("net.citizensnpcs.trait.SkinTrait", true, cl);
+                Object st = getOrAddTrait.invoke(npc, skinTrait);
+                if (prof != null && prof.skinValue != null && prof.skinSignature != null) {
+                    skinTrait.getMethod("setSkinPersistent", String.class, String.class, String.class)
+                            .invoke(st, prof.name, prof.skinSignature, prof.skinValue);
+                } else {
+                    // No saved texture (cracked / Floodgate): look up the player's name if it looks like a real
+                    // account name, otherwise fall back to the generic figure skin.
+                    String skin = prof != null ? plugin.getConfig().getString("events.figure.citizens-skin", "Herobrine")
+                            : c.getString("citizens-skin", "Herobrine");
+                    if (prof != null && c.getBoolean("lookup-skin-by-name", true) && prof.hasSkin(true))
+                        skin = prof.name;
+                    if (skin != null && !skin.isBlank())
+                        skinTrait.getMethod("setSkinName", String.class).invoke(st, skin);
+                }
+            } catch (Throwable t) {
+                plugin.getLogger().warning("Could not set Citizens skin: " + t);
+            }
+
+            // Gear: copy what the real player was wearing.
+            if (prof != null && (copyArmor || copyHand)) {
+                try {
+                    Class<?> eqClass = Class.forName("net.citizensnpcs.api.trait.trait.Equipment", true, cl);
+                    Class<?> slotClass = Class.forName("net.citizensnpcs.api.trait.trait.Equipment$EquipmentSlot", true, cl);
+                    Object eq = getOrAddTrait.invoke(npc, eqClass);
+                    Method set = eqClass.getMethod("set", slotClass, ItemStack.class);
+                    if (copyArmor) {
+                        equip(eq, set, slotClass, "HELMET", prof.helmet);
+                        equip(eq, set, slotClass, "CHESTPLATE", prof.chest);
+                        equip(eq, set, slotClass, "LEGGINGS", prof.legs);
+                        equip(eq, set, slotClass, "BOOTS", prof.boots);
+                    }
+                    if (copyHand) equip(eq, set, slotClass, "HAND", prof.hand);
+                } catch (Throwable t) {
+                    plugin.getLogger().warning("Could not copy gear onto the Citizens NPC: " + t);
+                }
+            }
+
+            // Hide the name above its head (best effort).
+            try {
+                Object data = npcIface.getMethod("data").invoke(npc);
+                Class<?> storeCls = Class.forName("net.citizensnpcs.api.npc.MetadataStore", true, cl);
+                storeCls.getMethod("setPersistent", String.class, Object.class)
+                        .invoke(data, "nameplate-visible", false);
+            } catch (Throwable ignored) { }
+
+            // Invisible to everyone except the haunted player.
+            Class<?> visTrait = Class.forName("net.citizensnpcs.trait.VisibilityTrait", true, cl);
+            Object vt = getOrAddTrait.invoke(npc, visTrait);
+            visTrait.getMethod("setVisible", boolean.class).invoke(vt, false);
+            visTrait.getMethod("showToPlayer", Player.class).invoke(vt, viewer);
+
+            boolean ok = (boolean) npcIface.getMethod("spawn", Location.class).invoke(npc, at);
+            if (!ok) {
+                npcIface.getMethod("destroy").invoke(npc);
+                return null;
+            }
+            return new CitizensFigure(npc, npcIface);
+        } catch (Throwable t) {
+            plugin.getLogger().warning("Citizens figure failed, check your Citizens version: " + t);
+            return null;
+        }
+    }
+
+    private static void equip(Object eq, Method set, Class<?> slotClass, String slot, ItemStack item) throws Exception {
+        if (item == null) return;
+        for (Object k : slotClass.getEnumConstants())
+            if (((Enum<?>) k).name().equals(slot)) { set.invoke(eq, k, item); return; }
+    }
+
+    private Entity entity() {
+        try { return (Entity) npcClass.getMethod("getEntity").invoke(npc); }
+        catch (Throwable t) { return null; }
+    }
+
+    @Override public boolean isValid() {
+        try {
+            if (!(boolean) npcClass.getMethod("isSpawned").invoke(npc)) return false;
+            Entity e = entity();
+            return e != null && e.isValid();
+        } catch (Throwable t) { return false; }
+    }
+
+    @Override public World world() {
+        Entity e = entity();
+        return e == null ? null : e.getWorld();
+    }
+
+    @Override public Location eye() {
+        Entity e = entity();
+        if (e == null) return null;
+        return e instanceof LivingEntity le ? le.getEyeLocation() : e.getLocation().add(0, 1.62, 0);
+    }
+
+    @Override public void faceTowards(Location target) {
+        try { npcClass.getMethod("faceLocation", Location.class).invoke(npc, target); }
+        catch (Throwable ignored) { }
+    }
+
+    @Override public void moveTo(Location to) {
+        try {
+            npcClass.getMethod("teleport", Location.class, PlayerTeleportEvent.TeleportCause.class)
+                    .invoke(npc, to, PlayerTeleportEvent.TeleportCause.PLUGIN);
+        } catch (Throwable t) {
+            Entity e = entity();
+            if (e != null) e.teleport(to);
+        }
+    }
+
+    @Override public void remove() {
+        try { npcClass.getMethod("destroy").invoke(npc); }
+        catch (Throwable ignored) { }
+    }
+}

@@ -34,6 +34,9 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
     private Memory memory;
     private BukkitTask memLoop;
     private int memTick = 0;
+    private VeyloraManager veylora;
+    private DiscordHook discord;
+    private UpdateChecker updates;
 
     // ───────────────────────── lifecycle ─────────────────────────
 
@@ -53,6 +56,14 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
             for (World w : Bukkit.getWorlds()) for (org.bukkit.entity.Entity e : w.getEntities()) BorrowedMob.restoreIfFrozen(e);
         });
         memLoop = Bukkit.getScheduler().runTaskTimer(this, this::memoryTick, 20L, 2L);
+
+        discord = new DiscordHook(this);
+        discord.start();
+        veylora = new VeyloraManager(this, discord);
+        getServer().getPluginManager().registerEvents(veylora, this);
+        veylora.load();                       // if she was started before, she is still here
+        updates = new UpdateChecker(this);
+        updates.start();
     }
 
     @Override
@@ -60,6 +71,9 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
         if (loop != null) loop.cancel();
         if (memLoop != null) memLoop.cancel();
         BorrowedMob.releaseAll();
+        if (updates != null) updates.stop();
+        if (veylora != null) veylora.shutdown();
+        if (discord != null) discord.stop();
         if (memory != null) {
             for (Player p : Bukkit.getOnlinePlayers()) if (trackable(p)) memory.onQuit(p, 50);
             memory.save();
@@ -134,6 +148,13 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
         if (loop != null) loop.cancel();
         int interval = Math.max(1, getConfig().getInt("check-interval-ticks", 40));
         loop = Bukkit.getScheduler().runTaskTimer(this, this::tick, interval, interval);
+    }
+
+    /** Used by Veylora: fires an event on a player right now. Returns false if the player isn't eligible. */
+    boolean trigger(String event, Player p, boolean checkNight) {
+        if (!eligible(p, checkNight)) return false;
+        run(event, p);
+        return true;
     }
 
     // ───────────────────────── main loop ─────────────────────────
@@ -620,8 +641,18 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
             reloadConfig();
             int added = updateConfig();
             startLoop();
+            if (veylora != null) veylora.restartLoops();
             nextRoll.clear();
             s.sendMessage("Stalker config reloaded." + (added > 0 ? " Added " + added + " new option(s) from this update." : ""));
+            return true;
+        }
+        if (a[0].equalsIgnoreCase("start")) {
+            if (a.length < 2 || !a[1].equalsIgnoreCase("veylora")) { s.sendMessage("§7[Stalker] Usage: /stalker start veylora"); return true; }
+            veylora.start(s);
+            return true;
+        }
+        if (a[0].equalsIgnoreCase("veylora")) {
+            for (String line : veylora.statusLines()) s.sendMessage(line);
             return true;
         }
         if (a[0].equalsIgnoreCase("memory")) {
@@ -687,7 +718,8 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
 
     @Override
     public List<String> onTabComplete(CommandSender s, Command cmd, String alias, String[] a) {
-        if (a.length == 1) return List.of("reload", "test", "memory");
+        if (a.length == 1) return List.of("reload", "test", "memory", "start", "veylora");
+        if (a.length == 2 && a[0].equalsIgnoreCase("start")) return List.of("veylora");
         if (a.length == 2 && a[0].equalsIgnoreCase("test")) return List.of("footsteps", "ambient", "figure", "mimic", "host", "torches");
         return List.of();
     }

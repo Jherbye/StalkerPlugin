@@ -639,6 +639,7 @@ final class VeyloraManager implements Listener {
         if (sites.size() < 3) out.add("§e" + (3 - sites.size()) + " place(s) still to build; she retries at each restart.");
         out.add("§7Mind: §f" + (brain.aiEnabled() ? "AI" : "written thoughts only (no API key)")
                 + "§7, Discord: §f" + (discord.enabled() ? "on" : "off"));
+        if (!brain.lastError().isEmpty()) out.add("§eLast AI error: §f" + brain.lastError());
         if (!thoughts.isEmpty()) out.add("§7Last thought: §o" + thoughts.peekLast());
         return out;
     }

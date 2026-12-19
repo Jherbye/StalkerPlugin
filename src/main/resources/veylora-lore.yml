@@ -1,0 +1,54 @@
+# Veylora's story. Edit anything you like: books, Discord messages and her written thoughts.
+# After an update, new entries are added automatically. Your own edits are never overwritten.
+# Tip: book pages hold about 250 characters. Use \n for a line break.
+
+books:
+  cabin_diary:
+    title: "Veylora's Diary"
+    pages:
+      - "Day 1.\nI found a quiet place, far from spawn. The others said they would join tomorrow. I built a bed, a chest, and a door that actually closes. I will wait."
+      - "Day 3.\nNobody yet. The server restarted twice. My name is still in the player list. I never pressed leave. I do not think I can."
+      - "Day 9.\nI can hear them sometimes, far away, walking. They cannot hear me. If I am loud enough, maybe. Footsteps first. Then the lights."
+  shrine_letter:
+    title: "A Letter Left Behind"
+    pages:
+      - "Vey,\nwe came back. The server was reset and your cabin is gone from the map. But your name is still on the list, and you never answer. The admin says it is a ghost entry. I do not believe him."
+      - "We keep the lights on at spawn so you can find your way back. Wherever you are, come home.\n\n- K"
+      - "P.S. If a stranger reads this: do not follow the footsteps. She is not angry. She just does not know how to stop."
+  crypt_last_page:
+    title: "The Last Page"
+    pages:
+      - "I stopped counting the days. I learned their faces. How they walk. How they swing a sword. How they stand when someone leaves."
+      - "I wear them so the world feels full. I never logged off. I do not know how.\n\nI no longer remember if I am still the player, or only the part that stayed behind."
+
+discord:
+  started: "🕯️ *A player joined the server. They never left.*"
+  restart: "*The server restarted. She is still here.* (day {day})"
+  found:
+    cabin_diary: "📖 **{player}** opened a chest in a ruined cabin and found **Veylora's diary**."
+    shrine_letter: "✉️ **{player}** found a **letter** left at a lantern shrine, addressed to Veylora."
+    crypt_remains: "🦴 **{player}** found **Veylora's remains**."
+    crypt_last_page: "📜 **{player}** found **the last page** she ever wrote."
+  revealed: "🕯️ **The server has uncovered who Veylora was.** The first player. The one who never logged off. She knows you know."
+
+thoughts:
+  idle:
+    - "Nobody is here. I am still here."
+    - "The server is quiet. I count the blocks between the stars."
+    - "I leave the door open, in case."
+  1:
+    - "Someone is awake. I can tell by the way the grass moves."
+    - "I only want to hear them walk."
+    - "I keep the lights low so I do not frighten them."
+    - "Another night. Another chance that someone logs on and stays."
+    - "I know how they stand when they are alone."
+  2:
+    - "They found my things. They are reading me."
+    - "Somebody knows my name now. It is strange to be known."
+    - "I stay close tonight. I want to see their faces when they read."
+    - "They are getting closer to the truth, and I do not know if I want them to."
+  3:
+    - "They know who I was. I am not so alone."
+    - "Now they know. Please do not leave."
+    - "I do not have to hide anymore. I will only stand a little nearer."
+    - "They read the last page. Perhaps one of them will stay."

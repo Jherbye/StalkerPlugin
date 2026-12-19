@@ -41,6 +41,7 @@ final class VeyloraBrain {
     private final Random rng = new Random();
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private int failures = 0;
+    private volatile String lastError = "";
 
     VeyloraBrain(StalkerPlugin plugin) { this.plugin = plugin; }
 
@@ -50,6 +51,9 @@ final class VeyloraBrain {
         String k = plugin.getConfig().getString("veylora.ai.api-key", "");
         return k == null ? "" : k.trim();
     }
+
+    /** The last reason the AI could not be used (empty if the last call worked). */
+    String lastError() { return lastError; }
 
     boolean aiEnabled() {
         return plugin.getConfig().getBoolean("veylora.ai.enabled", true) && !apiKey().isEmpty();
@@ -82,6 +86,7 @@ final class VeyloraBrain {
                 String url = (base.endsWith("/") ? base.substring(0, base.length() - 1) : base) + "/chat/completions";
                 req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(timeout))
                         .header("Content-Type", "application/json")
+                        .header("User-Agent", "TheWatcher-Stalker (https://modrinth.com/plugin/thewatcher-horror-experience)")
                         .header("Authorization", "Bearer " + key)
                         .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
             } else {
@@ -94,6 +99,7 @@ final class VeyloraBrain {
                 body.add("messages", msgs);
                 req = HttpRequest.newBuilder(URI.create("https://api.anthropic.com/v1/messages")).timeout(Duration.ofSeconds(timeout))
                         .header("Content-Type", "application/json")
+                        .header("User-Agent", "TheWatcher-Stalker (https://modrinth.com/plugin/thewatcher-horror-experience)")
                         .header("x-api-key", key)
                         .header("anthropic-version", "2023-06-01")
                         .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
@@ -109,15 +115,25 @@ final class VeyloraBrain {
             Decision d = null;
             try {
                 if (err != null) throw new RuntimeException(err.getMessage());
-                if (res.statusCode() >= 400) throw new RuntimeException("HTTP " + res.statusCode());
+                if (res.statusCode() >= 400) {
+                    String body = res.body() == null ? "" : res.body().replaceAll("\\s+", " ");
+                    throw new RuntimeException("HTTP " + res.statusCode() + (body.isEmpty() ? "" : ": " + (body.length() > 160 ? body.substring(0, 160) : body)));
+                }
                 JsonObject root = JsonParser.parseString(res.body()).getAsJsonObject();
                 String text = openai
                         ? root.getAsJsonArray("choices").get(0).getAsJsonObject().getAsJsonObject("message").get("content").getAsString()
                         : root.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString();
                 d = parse(text, labels);
+                if (d == null) {
+                    String t = clean(text);
+                    throw new RuntimeException("the model's reply was not usable JSON: " + (t.length() > 120 ? t.substring(0, 120) : t));
+                }
                 failures = 0;
+                lastError = "";
             } catch (Exception e) {
-                if (failures++ < 3) plugin.getLogger().warning("Veylora's AI call failed (" + e.getMessage() + "); using written thoughts instead.");
+                lastError = String.valueOf(e.getMessage());
+                if (failures++ < 3 || failures % 20 == 0)
+                    plugin.getLogger().warning("Veylora's AI call failed (" + lastError + "); using written thoughts instead.");
             }
             final Decision result = d;
             Bukkit.getScheduler().runTask(plugin, () -> callback.accept(result != null ? result : scripted(scriptedPool, labels)));

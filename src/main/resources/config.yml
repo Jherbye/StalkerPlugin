@@ -203,6 +203,10 @@ veylora:
     thought-interval-minutes: 8
     idle-thought-minutes: 120       # when nobody is online
     send-player-names: true         # false = she only sees "Person1", "Person2"
+    share-activity: true            # let her see what players are doing (mining, building, held item, health)
+    perception-radius: 200          # she can only see what people do within this many blocks
+    strict-grounding: true          # reject any thought that cites no real facts or claims something that did not happen
+    log-facts: false                # write the facts she was given to veylora-log.txt (for checking accuracy)
     timeout-seconds: 20
     persona-extra: ""               # extra lines added to her personality
 

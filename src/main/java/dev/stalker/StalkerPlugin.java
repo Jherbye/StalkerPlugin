@@ -150,6 +150,8 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
         loop = Bukkit.getScheduler().runTaskTimer(this, this::tick, interval, interval);
     }
 
+    Memory memory() { return memory; }
+
     /** Used by Veylora: fires an event on a player right now. Returns false if the player isn't eligible. */
     boolean trigger(String event, Player p, boolean checkNight) {
         if (!eligible(p, checkNight)) return false;

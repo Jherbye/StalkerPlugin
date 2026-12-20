@@ -31,6 +31,8 @@ discord:
     crypt_last_page: "📜 **{player}** found **the last page** she ever wrote."
   revealed: "🕯️ **The server has uncovered who Veylora was.** The first player. The one who never logged off. She knows you know."
 
+# Veylora now speaks from real facts, so the phase lists (1, 2, 3) below are no longer used.
+# Only 'idle' (nobody online) still is. Phase lines are kept so old files stay valid.
 thoughts:
   idle:
     - "Nobody is here. I am still here."

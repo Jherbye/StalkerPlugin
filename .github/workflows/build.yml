@@ -5,27 +5,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '25'
-          cache: maven
-
-      - name: Download dependencies (retries if Maven Central rate-limits)
-        run: |
-          for i in 1 2 3 4; do
-            mvn -B dependency:go-offline && exit 0
-            echo "Download failed (attempt $i), retrying in 45s..."
-            sleep 45
-          done
-          exit 1
-
-      - name: Build
-        run: mvn -B package
-
+      - run: mvn -B package
       - uses: actions/upload-artifact@v4
         with:
           name: Stalker
           path: target/Stalker.jar
-          if-no-files-found: error

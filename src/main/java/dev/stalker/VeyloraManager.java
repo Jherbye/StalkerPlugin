@@ -27,11 +27,15 @@ import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Veylora: the first player, who joined and never left. Optional, server-wide and permanent once started.
- * She has a position in the overworld that survives restarts, a mind (see VeyloraBrain), places to find,
- * a lore progress that is posted to Discord, and a log file of everything she does.
+ * She has a position in the overworld that survives restarts, senses (see VeyloraSenses), a mind (see VeyloraBrain),
+ * places to find, a lore progress that is posted to Discord, and a log file of everything she does.
  */
 final class VeyloraManager implements Listener {
 
@@ -40,6 +44,7 @@ final class VeyloraManager implements Listener {
     private final StalkerPlugin plugin;
     private final DiscordHook discord;
     private final VeyloraBrain brain;
+    private final VeyloraSenses senses;
     private final Random rng = new Random();
     private final File stateFile, logFile, loreFile;
     private YamlConfiguration lore = new YamlConfiguration();
@@ -77,6 +82,7 @@ final class VeyloraManager implements Listener {
         this.plugin = plugin;
         this.discord = discord;
         this.brain = new VeyloraBrain(plugin);
+        this.senses = new VeyloraSenses(plugin);
         this.stateFile = new File(plugin.getDataFolder(), "veylora.yml");
         this.logFile = new File(plugin.getDataFolder(), "veylora-log.txt");
         this.loreFile = new File(plugin.getDataFolder(), "veylora-lore.yml");
@@ -101,14 +107,21 @@ final class VeyloraManager implements Listener {
         return VeyloraStructures.book(title, "Veylora", pages);
     }
 
+    private String clueTitle(String id) {
+        return lore.getString("books." + id + ".title", id.equals("crypt_remains") ? "her remains" : id);
+    }
+
     // ───────────────────────── lifecycle ─────────────────────────
 
     void load() {
         loadLore();
+        Bukkit.getPluginManager().registerEvents(senses, plugin);
         if (!stateFile.exists()) return;
         YamlConfiguration y = YamlConfiguration.loadConfiguration(stateFile);
         started = y.getBoolean("started", false);
         if (!started) return;
+        senses.active = true;
+        senses.load(y);
         revealed = y.getBoolean("revealed", false);
         startedAt = y.getLong("startedAt", System.currentTimeMillis());
         phase = Math.max(1, Math.min(3, y.getInt("phase", 1)));
@@ -161,6 +174,7 @@ final class VeyloraManager implements Listener {
             return;
         }
         started = true;
+        senses.active = true;
         revealed = false;
         startedAt = System.currentTimeMillis();
         phase = 1;
@@ -225,6 +239,12 @@ final class VeyloraManager implements Listener {
         return perm != null && !perm.isEmpty() && p.hasPermission(perm);
     }
 
+    private List<Player> peopleIn(World w) {
+        List<Player> l = new ArrayList<>();
+        for (Player p : w.getPlayers()) if (!untouchable(p)) l.add(p);
+        return l;
+    }
+
     private String where() {
         String mode = plugin.getConfig().getString("veylora.discord.coordinates", "approximate").toLowerCase(Locale.ROOT);
         return switch (mode) {
@@ -234,7 +254,35 @@ final class VeyloraManager implements Listener {
         };
     }
 
+    private static String ago(long ms) {
+        long m = ms / 60_000L;
+        if (m < 1) return "less than a minute";
+        if (m < 60) return m + " min";
+        long h = m / 60;
+        if (h < 48) return h + " h";
+        return (h / 24) + " days";
+    }
+
     private void tell(CommandSender to, String msg) { if (to != null) to.sendMessage(msg); }
+
+    /** What she is doing right now, from her real state. */
+    private String doingText(boolean masked) {
+        long now = System.currentTimeMillis();
+        if (now < restUntil) return "resting in her crypt";
+        if (now < holdUntil) return "standing still, watching";
+        return switch (goalType) {
+            case "PLAYER" -> {
+                String who = masked ? senses.lbl(goalPlayer) : goalPlayer;
+                Player t = Bukkit.getPlayerExact(goalPlayer);
+                String dist = t == null || t.getWorld() != world() ? ""
+                        : " (about " + (Math.round(Math.hypot(t.getLocation().getX() - x, t.getLocation().getZ() - z) / 10.0) * 10) + " blocks behind)";
+                yield "following " + who + dist;
+            }
+            case "SITE" -> "walking to one of her places";
+            case "POINT" -> "wandering";
+            default -> "standing still, listening";
+        };
+    }
 
     // ───────────────────────── her places ─────────────────────────
 
@@ -271,11 +319,13 @@ final class VeyloraManager implements Listener {
                 });
     }
 
-    private int totalClues() {
-        Set<String> ids = new HashSet<>();
+    private Set<String> allClueIds() {
+        Set<String> ids = new LinkedHashSet<>();
         for (VeyloraStructures.Clue c : clueBlocks) ids.add(c.id());
-        return ids.size();
+        return ids;
     }
+
+    private int totalClues() { return allClueIds().size(); }
 
     private String clueAt(Location l, boolean container) {
         if (l == null || l.getWorld() == null) return null;
@@ -306,7 +356,10 @@ final class VeyloraManager implements Listener {
         clues.put(id, new String[]{p.getName(), String.valueOf(System.currentTimeMillis())});
         int total = totalClues();
         phase = (total > 0 && clues.size() >= total) ? 3 : 2;
+        String title = clueTitle(id);
         log("CLUE", p.getName() + " found '" + id + "' (" + clues.size() + "/" + total + ")");
+        senses.addEvent("clue", p.getName() + " found " + title + ".", senses.lbl(p.getName()) + " found " + title + ".");
+        senses.note(senses.lbl(p.getName()) + " found " + title + ".", day());
         if (plugin.getConfig().getBoolean("veylora.discord.post-discoveries", true)) {
             discord.send(text("discord.found." + id, "**{player}** found something of hers.").replace("{player}", p.getName())
                     + "\n> Progress: " + clues.size() + "/" + total);
@@ -317,8 +370,7 @@ final class VeyloraManager implements Listener {
             if (plugin.getConfig().getBoolean("veylora.discord.post-discoveries", true))
                 discord.send(text("discord.revealed", "**The server has uncovered who Veylora was.** She knows."));
         }
-        // she notices whoever found her things
-        setGoalPlayer(p.getName(), 10);
+        setGoalPlayer(p.getName(), 10);                 // she notices whoever found her things
         Bukkit.getScheduler().runTaskLater(plugin, () -> { if (p.isOnline()) plugin.trigger("footsteps", p, false); }, 100L);
         save();
     }
@@ -337,6 +389,7 @@ final class VeyloraManager implements Listener {
         World w = world();
         if (w == null) return;
         long now = System.currentTimeMillis();
+        senses.feel(x, z, peopleIn(w), 30);            // her feelings follow what she sees, even while standing still
         if (now < holdUntil) return;
         var cfg = plugin.getConfig();
         double speed = cfg.getDouble("veylora.speed-blocks-per-step", 40);
@@ -374,8 +427,7 @@ final class VeyloraManager implements Listener {
             goalZ = b.z();
             goalUntil = now + 10 * 60_000L;
         } else if (r < 0.45) {
-            List<Player> ps = new ArrayList<>();
-            for (Player p : w.getPlayers()) if (!untouchable(p)) ps.add(p);
+            List<Player> ps = peopleIn(w);
             if (!ps.isEmpty()) { setGoalPlayer(ps.get(rng.nextInt(ps.size())).getName(), followMinutes); return; }
             randomPoint(w, roam, now);
         } else {
@@ -399,16 +451,21 @@ final class VeyloraManager implements Listener {
         World w = world();
         if (w == null) return;
         long now = System.currentTimeMillis();
-        if (now < restUntil) return;
         var cfg = plugin.getConfig();
         double radius = cfg.getDouble("veylora.presence.radius", 110);
+        List<Player> people = peopleIn(w);
+        for (Player p : people) senses.markRange(p, Math.hypot(p.getLocation().getX() - x, p.getLocation().getZ() - z) <= radius,
+                Math.hypot(p.getLocation().getX() - x, p.getLocation().getZ() - z));
+        senses.checkVisits(w, sites.values(), people);
+        if (now < restUntil) return;
+
         double base = cfg.getDouble("veylora.presence.base-chance", 0.25);
         long gap = cfg.getLong("veylora.presence.min-seconds-between", 25) * 1000L;
         boolean nightOnly = cfg.getBoolean("veylora.presence.only-at-night", true);
         List<Double> mults = cfg.getDoubleList("veylora.presence.phase-multipliers");
         double mult = mults.isEmpty() ? 1.0 : mults.get(Math.min(phase, mults.size()) - 1);
 
-        for (Player p : w.getPlayers()) {
+        for (Player p : people) {
             double d = Math.hypot(p.getLocation().getX() - x, p.getLocation().getZ() - z);
             if (d > radius) continue;
             Long last = lastEffect.get(p.getUniqueId());
@@ -418,6 +475,8 @@ final class VeyloraManager implements Listener {
             String ev = pickEffect();
             if (ev != null && plugin.trigger(ev, p, nightOnly)) {
                 lastEffect.put(p.getUniqueId(), now);
+                senses.addEvent("haunt", "You made the " + ev + " effect happen around " + p.getName() + ".",
+                        "You made the " + ev + " effect happen around " + senses.lbl(p.getName()) + ".");
                 if (cfg.getBoolean("veylora.log-effects", true))
                     log("HAUNT", ev + " on " + p.getName() + " (" + Math.round(d) + " blocks away)");
             }
@@ -448,87 +507,205 @@ final class VeyloraManager implements Listener {
         long now = System.currentTimeMillis();
         long interval = cfg.getLong("veylora.ai.thought-interval-minutes", 8) * 60_000L;
         long idle = cfg.getLong("veylora.ai.idle-thought-minutes", 120) * 60_000L;
-
-        List<Player> people = new ArrayList<>();
-        for (Player p : w.getPlayers()) if (!untouchable(p)) people.add(p);
+        List<Player> people = peopleIn(w);
 
         if (people.isEmpty()) {                       // nobody here: a rare, quiet thought, no AI call
             if (now - lastThought >= idle && now - lastIdleThought >= idle) {
                 lastIdleThought = now;
                 lastThought = now;
-                applyDecision(brain.scripted(lore.getStringList("thoughts.idle"), Set.of()), Map.of());
+                List<String> say = new ArrayList<>(placeStatements(now));
+                say.addAll(lore.getStringList("thoughts.idle"));
+                String thought = say.isEmpty() ? "I am still here." : say.get(rng.nextInt(say.size()));
+                applyDecision(new VeyloraBrain.Decision(VeyloraBrain.clean(thought), rng.nextBoolean() ? "WANDER" : "REST", "", false, "", List.of()), Map.of());
             }
             return;
         }
         if (now - lastThought < interval) return;
+        long windowMin = lastThought == 0 ? interval / 60_000L : Math.min(60, Math.max(1, (now - lastThought) / 60_000L));
         lastThought = now;
 
-        boolean names = cfg.getBoolean("veylora.ai.send-player-names", true);
+        double perception = cfg.getDouble("veylora.ai.perception-radius", 200);
+        List<Player> sorted = new ArrayList<>(people);
+        sorted.sort(Comparator.comparingDouble(p -> Math.hypot(p.getLocation().getX() - x, p.getLocation().getZ() - z)));
+        final List<Player> seen = sorted.size() > 6 ? new ArrayList<>(sorted.subList(0, 6)) : sorted;
+
+        StringBuilder f = new StringBuilder();
+        Set<String> ids = new LinkedHashSet<>();
         Map<String, String> labelToName = new LinkedHashMap<>();
-        StringBuilder who = new StringBuilder();
-        int n = 1;
-        for (Player p : people) {
-            if (labelToName.size() >= 8) break;
-            String label = names ? p.getName() : "Person" + n++;
-            labelToName.put(label.toLowerCase(Locale.ROOT), p.getName());
-            double d = Math.hypot(p.getLocation().getX() - x, p.getLocation().getZ() - z);
-            if (who.length() > 0) who.append(", ");
-            who.append(label).append(" (about ").append(Math.round(d / 10.0) * 10).append(" blocks away)");
-        }
         Set<String> labels = new LinkedHashSet<>();
-        for (String k : labelToName.keySet()) {
-            // restore the display casing used in the prompt
-            String real = labelToName.get(k);
-            labels.add(names ? real : k.substring(0, 1).toUpperCase(Locale.ROOT) + k.substring(1));
-        }
+        List<String> say = new ArrayList<>();             // true sentences she can fall back on
 
         long t = w.getTime();
         String when = (t >= 13000 && t <= 23000) ? "night" : "day";
-        String phaseText = switch (phase) {
-            case 1 -> "Nobody knows you exist yet.";
-            case 2 -> "Some of them have found traces of you.";
-            default -> "They know who you were.";
-        };
-        StringBuilder found = new StringBuilder();
-        for (String id : clues.keySet()) {
-            if (found.length() > 0) found.append(", ");
-            found.append(lore.getString("books." + id + ".title", id));
+        String weather = w.isThundering() ? "a thunderstorm" : w.hasStorm() ? "rain" : "clear sky";
+        f.append("S1 Day ").append(day()).append(" since you joined. It is ").append(when).append(", with ").append(weather).append(".\n");
+        ids.add("S1");
+        f.append("S2 You stand in ").append(senses.biomeName(w, x, z)).append(". ").append(placeDistances()).append("\n");
+        ids.add("S2");
+        f.append("S3 ").append(senses.feelings()).append(" Right now you are ").append(doingText(true)).append(".\n");
+        ids.add("S3");
+
+        // people
+        int i = 1;
+        for (Player p : seen) {
+            String id = "P" + i++;
+            String label = senses.lbl(p.getName());
+            f.append(id).append(" ").append(label).append(": ").append(senses.person(p, w, x, z, windowMin, perception)).append("\n");
+            ids.add(id);
+            labelToName.put(label.toLowerCase(Locale.ROOT), p.getName());
+            labels.add(label);
+            double d = Math.hypot(p.getLocation().getX() - x, p.getLocation().getZ() - z);
+            if (d <= perception) {
+                say.add("I am " + (Math.round(d / 10.0) * 10) + " blocks from " + label + ". " + capitalize(senses.brief(p, w)) + ".");
+                if (senses.noteDue(p.getName()))
+                    senses.note("Watched " + label + ": " + senses.brief(p, w) + ", near " + senses.biomeName(w, p.getLocation().getX(), p.getLocation().getZ()) + ".", day());
+            }
         }
+
+        // who is bonded with whom
+        Memory mem = plugin.memory();
+        int bi = 1;
+        for (int a = 0; a < seen.size() && bi <= 3; a++) {
+            for (int b = a + 1; b < seen.size() && bi <= 3; b++) {
+                Player pa = seen.get(a), pb = seen.get(b);
+                double bond = VeyloraSenses.bond(mem, pa, pb);
+                if (bond < 600) continue;
+                String id = "B" + bi++;
+                double apart = pa.getWorld() == pb.getWorld() ? pa.getLocation().distance(pb.getLocation()) : 9999;
+                String la = senses.lbl(pa.getName()), lb = senses.lbl(pb.getName());
+                f.append(id).append(" ").append(la).append(" and ").append(lb).append(" have spent ").append(VeyloraSenses.duration(bond))
+                        .append(" together in total. ").append(apart <= 32 ? "They are together right now, " + Math.round(apart) + " blocks apart." : "They are apart right now.").append("\n");
+                ids.add(id);
+                if (apart <= 32) say.add(la + " and " + lb + " have walked together for " + VeyloraSenses.duration(bond) + ". I stay where they cannot see me.");
+            }
+        }
+
+        // her places
+        int li = 1;
+        for (VeyloraStructures.Built s : sites.values()) {
+            String id = "L" + li++;
+            f.append(id).append(" Your ").append(s.name()).append(": ");
+            Long last = senses.visitAt.get(s.name());
+            String by = senses.visitBy.get(s.name());
+            if (last == null) f.append("nobody has ever come near it.");
+            else f.append("the last person near it was ").append(senses.lbl(by == null ? "someone" : by)).append(", ").append(ago(now - last)).append(" ago.");
+            List<String> near = new ArrayList<>();
+            for (Player p : people)
+                if (Math.hypot(p.getLocation().getX() - s.x(), p.getLocation().getZ() - s.z()) <= 60) near.add(senses.lbl(p.getName()));
+            f.append(near.isEmpty() ? " Nobody is near it right now." : " Near it right now: " + String.join(", ", near) + ".");
+            for (String cid : allClueIds()) {
+                if (!cid.startsWith(s.name() + "_")) continue;
+                String[] c = clues.get(cid);
+                f.append(" ").append(capitalize(clueTitle(cid))).append(": ");
+                f.append(c == null ? "not found by anyone yet." : "found by " + senses.lbl(c[0]) + " " + ago(now - parseLong(c[1])) + " ago.");
+            }
+            f.append("\n");
+            ids.add(id);
+        }
+        say.addAll(placeStatements(now));
+
+        // what really happened
+        List<VeyloraSenses.Event> evs = new ArrayList<>(senses.events);
+        int from = Math.max(0, evs.size() - 10);
+        int ei = 1;
+        for (VeyloraSenses.Event e : evs.subList(from, evs.size())) {
+            String id = "E" + ei++;
+            f.append(id).append(" (").append(ago(now - e.at())).append(" ago) ").append(e.masked()).append("\n");
+            ids.add(id);
+            if (e.kind().equals("clue") && now - e.at() < 3_600_000L) say.add(capitalize(e.masked().replace("found", "found")) + " They know a little more of me now.");
+        }
+        if (evs.isEmpty()) { f.append("E0 Nothing has happened since your last thought.\n"); ids.add("E0"); }
+
+        // her notebook
+        List<String> nb = new ArrayList<>(senses.notebook);
+        int ni = 1;
+        for (String n : nb.subList(Math.max(0, nb.size() - 6), nb.size())) {
+            String id = "N" + ni++;
+            f.append(id).append(" ").append(n).append("\n");
+            ids.add(id);
+        }
+
         StringBuilder past = new StringBuilder();
         int shown = 0;
-        for (Iterator<String> it = thoughts.descendingIterator(); it.hasNext() && shown < 4; shown++)
+        for (Iterator<String> it = thoughts.descendingIterator(); it.hasNext() && shown < 3; shown++)
             past.append("- ").append(it.next()).append("\n");
+        String user = "FACTS (everything you say about the real world must come from these lines):\n" + f
+                + (past.length() == 0 ? "" : "\nYour own recent thoughts (do not repeat them):\n" + past)
+                + "\nWhat do you think, and what do you do next? Reply with JSON only.";
+        if (cfg.getBoolean("veylora.ai.log-facts", false)) log("FACTS", f.toString().replace("\n", " / "));
+        senses.resetWork();
 
-        String user = "Day " + day() + " since you joined the server.\n"
-                + "It is " + when + " in the world. " + phaseText + "\n"
-                + "People in your world: " + who + ".\n"
-                + "What the living have found of you: " + (found.length() == 0 ? "nothing yet" : found) + ".\n"
-                + (past.length() == 0 ? "" : "Your recent thoughts:\n" + past)
-                + "What do you think, and what do you do next?";
+        final boolean discovery = senses.recent("clue", 40 * 60_000L) || senses.recent("visit", 40 * 60_000L);
+        Predicate<String> ok = th -> {
+            String s = th.toLowerCase(Locale.ROOT);
+            boolean claims = s.contains("reading") || s.contains("read my") || s.contains("found my") || s.contains("found me")
+                    || s.contains("opened my") || s.contains("they found") || s.contains("they are in my") || s.contains("inside my");
+            return !claims || discovery;
+        };
+        Supplier<VeyloraBrain.Decision> fallback = () -> factsDecision(say, seen);
+        brain.think(user, fallback, labels, ids, ok, d -> applyDecision(d, labelToName));
+    }
 
-        brain.think(user, lore.getStringList("thoughts." + phase), labels, d -> applyDecision(d, labelToName));
+    /** She speaks from the real facts when the AI is off or fails a check. */
+    private VeyloraBrain.Decision factsDecision(List<String> say, List<Player> seen) {
+        String thought = say.isEmpty() ? "Nothing has changed. I wait." : say.get(rng.nextInt(say.size()));
+        String target = seen.isEmpty() ? "" : senses.lbl(seen.get(0).getName());
+        String action;
+        if (seen.isEmpty()) action = "WANDER";
+        else if (senses.jealousy >= 60 || senses.loneliness >= 70) action = "FOLLOW";
+        else action = rng.nextInt(5) == 0 ? "HAUNT" : "WATCH";
+        return new VeyloraBrain.Decision(VeyloraBrain.clean(thought), action, target, false, "", List.of());
+    }
+
+    private String placeDistances() {
+        if (sites.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (VeyloraStructures.Built s : sites.values()) {
+            if (sb.length() > 0) sb.append(", ");
+            long d = Math.round(Math.hypot(s.x() - x, s.z() - z) / 10.0) * 10;
+            sb.append("your ").append(s.name()).append(d <= 40 ? " is right here" : " is " + d + " blocks away");
+        }
+        return capitalize(sb.toString()) + ".";
+    }
+
+    /** True sentences about her places, from real visit records. */
+    private List<String> placeStatements(long now) {
+        List<String> out = new ArrayList<>();
+        for (VeyloraStructures.Built s : sites.values()) {
+            Long last = senses.visitAt.get(s.name());
+            if (last == null) out.add("No one has ever come near my " + s.name() + ".");
+            else if (now - last > 6 * 3_600_000L) out.add("No one has been near my " + s.name() + " in " + ago(now - last) + ".");
+        }
+        return out;
+    }
+
+    private static long parseLong(String s) {
+        try { return Long.parseLong(s); } catch (NumberFormatException e) { return 0; }
+    }
+
+    private static String capitalize(String s) {
+        return s == null || s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    /** Puts real names back where the AI only saw "Person1", so the log and Discord read naturally. */
+    private String unmask(String text, Map<String, String> labelToName) {
+        String out = text;
+        for (var e : labelToName.entrySet())
+            out = Pattern.compile(Pattern.quote(e.getKey()), Pattern.CASE_INSENSITIVE).matcher(out).replaceAll(Matcher.quoteReplacement(e.getValue()));
+        return out;
     }
 
     private void applyDecision(VeyloraBrain.Decision d, Map<String, String> labelToName) {
         if (!started) return;
         long now = System.currentTimeMillis();
-        String thought = d.thought();
         lastAction = d.action();
-        thoughts.addLast(thought);
+        thoughts.addLast(d.thought());
         while (thoughts.size() > 20) thoughts.pollFirst();
 
         Player target = null;
         if (d.target() != null && !d.target().isEmpty()) {
             String real = labelToName.get(d.target().toLowerCase(Locale.ROOT));
             if (real != null) target = Bukkit.getPlayerExact(real);
-        }
-        log("THOUGHT", "[" + (d.ai() ? "ai" : "written") + "] " + thought + " | action=" + d.action()
-                + (target != null ? " target=" + target.getName() : ""));
-        if (plugin.getConfig().getBoolean("veylora.discord.post-thoughts", true)) {
-            StringBuilder sb = new StringBuilder("🕯️ *" + thought + "*\n> Day " + day() + " · " + d.action().toLowerCase(Locale.ROOT));
-            String loc = where();
-            if (!loc.isEmpty()) sb.append(" · ").append(loc);
-            discord.send(sb.toString());
         }
 
         int followMinutes = plugin.getConfig().getInt("veylora.follow-minutes", 10);
@@ -547,6 +724,8 @@ final class VeyloraManager implements Listener {
                     String ev = opts[rng.nextInt(opts.length)];
                     boolean ok = plugin.trigger(ev, target, nightOnly);
                     log("HAUNT", ev + " on " + target.getName() + (ok ? "" : " (not possible right now)"));
+                    if (ok) senses.addEvent("haunt", "You made the " + ev + " effect happen around " + target.getName() + ".",
+                            "You made the " + ev + " effect happen around " + senses.lbl(target.getName()) + ".");
                     setGoalPlayer(target.getName(), followMinutes);
                 }
             }
@@ -555,9 +734,27 @@ final class VeyloraManager implements Listener {
                     String ev = d.action().toLowerCase(Locale.ROOT);
                     boolean ok = plugin.trigger(ev, target, nightOnly);
                     log("HAUNT", ev + " on " + target.getName() + (ok ? "" : " (not possible right now)"));
+                    if (ok) senses.addEvent("haunt", "You made the " + ev + " effect happen around " + target.getName() + ".",
+                            "You made the " + ev + " effect happen around " + senses.lbl(target.getName()) + ".");
                 }
             }
             default -> holdUntil = now + 2 * 60_000L;           // WATCH: stand still for a while
+        }
+
+        String shown = unmask(d.thought(), labelToName);
+        String doing = doingText(false);
+        log("THOUGHT", "[" + (d.ai() ? "ai" : "facts") + "] " + shown + " | action=" + d.action()
+                + (target != null ? " target=" + target.getName() : "")
+                + (d.basis().isEmpty() ? "" : " basis=" + String.join(",", d.basis()))
+                + (d.feeling().isEmpty() ? "" : " feeling=" + d.feeling()) + " | doing: " + doing);
+        if (plugin.getConfig().getBoolean("veylora.discord.post-thoughts", true)) {
+            StringBuilder sb = new StringBuilder("🕯️ *" + shown + "*\n> Day " + day() + " · " + doing);
+            List<String> tags = new ArrayList<>(senses.tags());
+            if (!d.feeling().isEmpty() && !tags.contains(d.feeling().toLowerCase(Locale.ROOT))) tags.add(d.feeling().toLowerCase(Locale.ROOT));
+            if (!tags.isEmpty()) sb.append(" · ").append(String.join(", ", tags));
+            String loc = where();
+            if (!loc.isEmpty()) sb.append(" · ").append(loc);
+            discord.send(sb.toString());
         }
         save();
     }
@@ -567,7 +764,7 @@ final class VeyloraManager implements Listener {
     private void save() {
         if (!started) return;
         YamlConfiguration y = new YamlConfiguration();
-        y.set("data-version", 1);
+        y.set("data-version", 2);
         y.set("started", true);
         y.set("revealed", revealed);
         y.set("startedAt", startedAt);
@@ -596,6 +793,7 @@ final class VeyloraManager implements Listener {
         for (VeyloraStructures.Clue c : clueBlocks)
             cb.add(c.id() + "|" + c.world() + "|" + c.x() + "|" + c.y() + "|" + c.z() + "|" + c.container());
         y.set("clueBlocks", cb);
+        senses.save(y);
         try {
             plugin.getDataFolder().mkdirs();
             y.save(stateFile);
@@ -631,15 +829,15 @@ final class VeyloraManager implements Listener {
             return out;
         }
         out.add("§a[Stalker] Veylora §7- day §f" + day() + "§7, story phase §f" + phase + "/3" + (revealed ? " §7(her story is known)" : ""));
-        out.add("§7She is at §f" + Math.round(x) + ", " + Math.round(z) + " §7in §f" + worldName + "§7, doing: §f" + lastAction.toLowerCase(Locale.ROOT)
-                + (goalType.equals("PLAYER") ? " §7(following §f" + goalPlayer + "§7)" : ""));
+        out.add("§7She is at §f" + Math.round(x) + ", " + Math.round(z) + " §7in §f" + worldName + "§7, " + doingText(false));
+        out.add("§7Feelings: loneliness §f" + Math.round(senses.loneliness) + "§7, jealousy §f" + Math.round(senses.jealousy) + "§7 (0-100)");
         out.add("§7Clues found: §f" + clues.size() + "/" + totalClues()
                 + (clues.isEmpty() ? "" : " §7(" + String.join(", ", clues.keySet()) + ")"));
         for (var s : sites.values()) out.add("§7- her " + s.name() + ": §f" + s.x() + ", " + s.y() + ", " + s.z());
         if (sites.size() < 3) out.add("§e" + (3 - sites.size()) + " place(s) still to build; she retries at each restart.");
-        out.add("§7Mind: §f" + (brain.aiEnabled() ? "AI" : "written thoughts only (no API key)")
+        out.add("§7Mind: §f" + (brain.aiEnabled() ? "AI (checked against real facts)" : "speaking from the facts (no API key)")
                 + "§7, Discord: §f" + (discord.enabled() ? "on" : "off"));
-        if (!brain.lastError().isEmpty()) out.add("§eLast AI error: §f" + brain.lastError());
+        if (!brain.lastError().isEmpty()) out.add("§eLast AI note: §f" + brain.lastError());
         if (!thoughts.isEmpty()) out.add("§7Last thought: §o" + thoughts.peekLast());
         return out;
     }

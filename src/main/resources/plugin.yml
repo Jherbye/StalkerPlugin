@@ -1,5 +1,5 @@
 name: Stalker
-version: 1.2.0
+version: 2.0.0
 main: dev.stalker.StalkerPlugin
 api-version: '26.1'
 description: Silent night-time horror. Something is watching.
@@ -7,9 +7,16 @@ softdepend: [Citizens, SkinsRestorer]
 commands:
   stalker:
     description: Admin controls (reload / test)
-    usage: /stalker <reload|memory|start veylora|veylora|test <footsteps|ambient|figure|mimic|host|torches>>
+    usage: /stalker <reload|memory|start veylora|veylora|site|book|test <footsteps|ambient|figure|mimic|host|torches>>
     permission: stalker.admin
+  journal:
+    description: Your own journal of what you have found
+    usage: /journal
+    permission: stalker.journal
 permissions:
+  stalker.journal:
+    description: Use /journal
+    default: true
   stalker.admin:
     default: op
   stalker.immune:

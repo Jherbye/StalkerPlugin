@@ -30,6 +30,8 @@ final class CitizensFigure implements FigureHandle {
     private static ClassLoader cl;
 
     private final Object npc;
+    private Object filterObj;
+    private Class<?> filterCls;
     private final Class<?> npcClass;
 
     private CitizensFigure(Object npc, Class<?> npcClass) {
@@ -167,10 +169,12 @@ final class CitizensFigure implements FigureHandle {
             // Invisible to everyone except the haunted player.
             // Newer Citizens (2.0.4x): PlayerFilter trait in allowlist mode. Older: VisibilityTrait.
             Class<?> filterCls = null;
+            Object filterObj = null;
             try { filterCls = Class.forName("net.citizensnpcs.api.trait.trait.PlayerFilter", true, cl); }
             catch (ClassNotFoundException ignored) { }
             if (filterCls != null) {
                 Object filter = getOrAddTrait.invoke(npc, filterCls);
+                filterObj = filter;
                 filterCls.getMethod("setAllowlist").invoke(filter);
                 filterCls.getMethod("addPlayer", java.util.UUID.class).invoke(filter, viewer.getUniqueId());
             } else {
@@ -188,6 +192,8 @@ final class CitizensFigure implements FigureHandle {
                 return null;
             }
             CitizensFigure fig = new CitizensFigure(npc, npcIface);
+            fig.filterObj = filterObj;
+            fig.filterCls = filterCls;
             try {   // re-apply after spawn, in case the spawn reset it
                 Object data = npcIface.getMethod("data").invoke(npc);
                 Class.forName("net.citizensnpcs.api.npc.MetadataStore", true, cl)
@@ -264,6 +270,17 @@ final class CitizensFigure implements FigureHandle {
     @Override public void faceTowards(Location target) {
         try { npcClass.getMethod("faceLocation", Location.class).invoke(npc, target); }
         catch (Throwable ignored) { }
+    }
+
+    @Override public void wave() {
+        Entity e = entity();
+        if (e instanceof LivingEntity le) le.swingMainHand();
+    }
+
+    @Override public void allow(Player p) {
+        try {
+            if (filterObj != null) filterCls.getMethod("addPlayer", java.util.UUID.class).invoke(filterObj, p.getUniqueId());
+        } catch (Throwable ignored) { }
     }
 
     @Override public void moveTo(Location to) {

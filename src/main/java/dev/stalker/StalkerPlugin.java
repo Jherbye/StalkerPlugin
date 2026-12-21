@@ -57,6 +57,7 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
         });
         memLoop = Bukkit.getScheduler().runTaskTimer(this, this::memoryTick, 20L, 2L);
 
+        if (getCommand("journal") != null) getCommand("journal").setExecutor(this);
         discord = new DiscordHook(this);
         discord.start();
         veylora = new VeyloraManager(this, discord);
@@ -480,6 +481,7 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
         double cos = Math.cos(theta), sin = Math.sin(theta);
         double thetaDeg = Math.toDegrees(theta);
         int holdTicks = (int) (c.getDouble("hold-seconds", 1.5) * 20);
+        final boolean wave = c.getBoolean("wave", true);
         double vanishDist = c.getDouble("vanish-distance", 8);
         boolean vanishOnLook = c.getBoolean("vanish-on-look", true);
         double lookCos = Math.cos(Math.toRadians(c.getDouble("look-angle-degrees", 8)));
@@ -513,6 +515,7 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
                     f.moveTo(new Location(start.getWorld(), x, lastY[0], z, (float) (s[3] + thetaDeg), (float) s[4]));
                 } else {
                     f.faceTowards(eye);                 // the clip is over: it just stands and looks at you
+                    if (wave && hold % 10 == 0) f.wave();     // an empty chair, waving
                     hold += 2;
                     if (hold >= holdTicks) end();
                 }
@@ -638,6 +641,10 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
 
     @Override
     public boolean onCommand(CommandSender s, Command cmd, String label, String[] a) {
+        if (cmd.getName().equalsIgnoreCase("journal")) {
+            if (s instanceof Player jp) veylora.journal(jp);
+            return true;
+        }
         if (a.length == 0) return false;
         if (a[0].equalsIgnoreCase("reload")) {
             reloadConfig();
@@ -653,9 +660,8 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
             veylora.start(s);
             return true;
         }
-        if (a[0].equalsIgnoreCase("veylora")) {
-            for (String line : veylora.statusLines()) s.sendMessage(line);
-            return true;
+        if (a[0].equalsIgnoreCase("veylora") || a[0].equalsIgnoreCase("site") || a[0].equalsIgnoreCase("book")) {
+            return veylora.command(s, a);
         }
         if (a[0].equalsIgnoreCase("memory")) {
             if (!(s instanceof Player p)) { s.sendMessage("Run this in-game as a player."); return true; }
@@ -720,7 +726,8 @@ public final class StalkerPlugin extends JavaPlugin implements TabExecutor, List
 
     @Override
     public List<String> onTabComplete(CommandSender s, Command cmd, String alias, String[] a) {
-        if (a.length == 1) return List.of("reload", "test", "memory", "start", "veylora");
+        if (cmd.getName().equalsIgnoreCase("journal")) return List.of();
+        if (a.length == 1) return List.of("reload", "test", "memory", "start", "veylora", "site", "book");
         if (a.length == 2 && a[0].equalsIgnoreCase("start")) return List.of("veylora");
         if (a.length == 2 && a[0].equalsIgnoreCase("test")) return List.of("footsteps", "ambient", "figure", "mimic", "host", "torches");
         return List.of();

@@ -2,7 +2,14 @@ package dev.stalker;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.Container;
+import org.bukkit.block.Lectern;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Directional;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -18,6 +25,8 @@ import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
@@ -33,21 +42,24 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Veylora: the first player, who joined and never left. Optional, server-wide and permanent once started.
- * She has a position in the overworld that survives restarts, senses (see VeyloraSenses), a mind (see VeyloraBrain),
- * places to find, a lore progress that is posted to Discord, and a log file of everything she does.
+ * Veylora: the host of a server whose guests stopped coming. Optional, server-wide and permanent once started.
+ * This class is the hub: her position, her places, her mind and her haunting. The story lives in VeyloraStory,
+ * private talks in VeyloraCommunion, what she perceives in VeyloraSenses.
  */
 final class VeyloraManager implements Listener {
 
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final int LORE_VERSION = 2;
 
-    private final StalkerPlugin plugin;
-    private final DiscordHook discord;
-    private final VeyloraBrain brain;
-    private final VeyloraSenses senses;
-    private final Random rng = new Random();
+    final StalkerPlugin plugin;
+    final DiscordHook discord;
+    final VeyloraBrain brain;
+    final VeyloraSenses senses;
+    final VeyloraStory story;
+    final VeyloraCommunion communion;
+    final Random rng = new Random();
     private final File stateFile, logFile, loreFile;
-    private YamlConfiguration lore = new YamlConfiguration();
+    YamlConfiguration lore = new YamlConfiguration();
     private final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "Stalker-Veylora-IO");
         t.setDaemon(true);
@@ -55,9 +67,8 @@ final class VeyloraManager implements Listener {
     });
 
     // ---- persistent state ----
-    private boolean started, revealed;
+    private boolean started;
     private long startedAt;
-    private int phase = 1;
     private String worldName = "";
     private double x, z;
     private String goalType = "NONE";            // NONE | PLAYER | SITE | POINT
@@ -66,9 +77,9 @@ final class VeyloraManager implements Listener {
     private long goalUntil;
     private long lastThought;
     private final Deque<String> thoughts = new ArrayDeque<>();
-    private final Map<String, String[]> clues = new LinkedHashMap<>();                 // id -> {player, epochMs}
-    private final Map<String, VeyloraStructures.Built> sites = new LinkedHashMap<>();
-    private final List<VeyloraStructures.Clue> clueBlocks = new ArrayList<>();
+    final Map<String, String[]> clues = new LinkedHashMap<>();                 // id -> {player, epochMs}
+    final Map<String, VeyloraStructures.Built> sites = new LinkedHashMap<>();
+    final List<VeyloraStructures.Clue> clueBlocks = new ArrayList<>();
 
     // ---- runtime only ----
     private long restUntil, holdUntil, lastIdleThought;
@@ -83,6 +94,8 @@ final class VeyloraManager implements Listener {
         this.discord = discord;
         this.brain = new VeyloraBrain(plugin);
         this.senses = new VeyloraSenses(plugin);
+        this.story = new VeyloraStory(plugin, this);
+        this.communion = new VeyloraCommunion(plugin, this, story);
         this.stateFile = new File(plugin.getDataFolder(), "veylora.yml");
         this.logFile = new File(plugin.getDataFolder(), "veylora-log.txt");
         this.loreFile = new File(plugin.getDataFolder(), "veylora-lore.yml");
@@ -92,39 +105,73 @@ final class VeyloraManager implements Listener {
 
     // ───────────────────────── lore file ─────────────────────────
 
+    /** The story changed in 2.0: an older lore file is backed up and replaced, then new entries are merged. */
     private void loadLore() {
         if (!loreFile.exists()) plugin.saveResource("veylora-lore.yml", false);
+        try (InputStream in = plugin.getResource("veylora-lore.yml")) {
+            int want = in == null ? 1 : YamlConfiguration.loadConfiguration(new InputStreamReader(in, StandardCharsets.UTF_8)).getInt("lore-version", 1);
+            int have = YamlConfiguration.loadConfiguration(loreFile).getInt("lore-version", 1);
+            if (have < want) {
+                String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+                Files.copy(loreFile.toPath(), new File(plugin.getDataFolder(), "veylora-lore.yml.old-" + stamp).toPath());
+                plugin.saveResource("veylora-lore.yml", true);
+                plugin.getLogger().info("veylora-lore.yml was updated to the new story (your old file was backed up).");
+            }
+        } catch (Exception e) {
+            plugin.getLogger().warning("Could not check veylora-lore.yml: " + e.getMessage());
+        }
         YamlMerge.merge(plugin, "veylora-lore.yml");
         lore = YamlConfiguration.loadConfiguration(loreFile);
     }
 
-    private String text(String path, String fallback) { return lore.getString(path, fallback); }
+    String text(String path, String fallback) { return lore.getString(path, fallback); }
 
-    private ItemStack bookFor(String id) {
+    ItemStack bookFor(String id) {
         String title = lore.getString("books." + id + ".title", "A torn page");
         List<String> pages = lore.getStringList("books." + id + ".pages");
         if (pages.isEmpty()) pages = List.of("The ink has run. Nothing can be read.");
         return VeyloraStructures.book(title, "Veylora", pages);
     }
 
-    private String clueTitle(String id) {
+    String clueTitle(String id) {
+        String t = lore.getString("clues." + id + ".title", "");
+        if (!t.isEmpty()) return t;
         return lore.getString("books." + id + ".title", id.equals("crypt_remains") ? "her remains" : id);
+    }
+
+    /** Turns {where:crypt} style markers into an approximate place, so Discord hints say where to look. */
+    String fill(String s) {
+        Matcher mt = Pattern.compile("\\{where:([a-z]+)\\}").matcher(s);
+        StringBuilder sb = new StringBuilder();
+        while (mt.find()) mt.appendReplacement(sb, Matcher.quoteReplacement(whereSite(mt.group(1))));
+        mt.appendTail(sb);
+        return sb.toString();
+    }
+
+    private String whereSite(String name) {
+        VeyloraStructures.Built b = sites.get(name);
+        String mode = plugin.getConfig().getString("veylora.discord.coordinates", "approximate").toLowerCase(Locale.ROOT);
+        if (b == null || mode.equals("hidden")) return "somewhere in the wilderness";
+        if (mode.equals("exact")) return "x " + b.x() + ", z " + b.z();
+        return "around x " + (Math.round(b.x() / 100.0) * 100) + ", z " + (Math.round(b.z() / 100.0) * 100);
     }
 
     // ───────────────────────── lifecycle ─────────────────────────
 
     void load() {
         loadLore();
-        Bukkit.getPluginManager().registerEvents(senses, plugin);
+        var pm = Bukkit.getPluginManager();
+        pm.registerEvents(senses, plugin);
+        pm.registerEvents(story, plugin);
+        pm.registerEvents(communion, plugin);
         if (!stateFile.exists()) return;
         YamlConfiguration y = YamlConfiguration.loadConfiguration(stateFile);
         started = y.getBoolean("started", false);
         if (!started) return;
         senses.active = true;
         senses.load(y);
-        revealed = y.getBoolean("revealed", false);
+        story.load(y);
         startedAt = y.getLong("startedAt", System.currentTimeMillis());
-        phase = Math.max(1, Math.min(3, y.getInt("phase", 1)));
         worldName = y.getString("world", "");
         x = y.getDouble("x");
         z = y.getDouble("z");
@@ -150,15 +197,18 @@ final class VeyloraManager implements Listener {
                         Integer.parseInt(f[4]), Boolean.parseBoolean(f[5])));
             } catch (NumberFormatException ignored) { }
         }
+        story.checkGates();
         resume();
     }
 
     private void resume() {
-        log("SYSTEM", "The server started. Veylora is still here. Day " + day() + ", phase " + phase + ".");
-        plugin.getLogger().info("Veylora is still here. Day " + day() + ".");
+        log("SYSTEM", "The server started. Veylora is still here. Day " + day() + ", chapter " + story.chapter + ".");
+        plugin.getLogger().info("Veylora is still here. Day " + day() + ", chapter " + story.chapter + ".");
+        if (story.ending.equals("REST")) { plugin.getLogger().info("Veylora rested. The lighthouse is lit."); return; }
         if (plugin.getConfig().getBoolean("veylora.discord.post-restart", true))
             discord.send(text("discord.restart", "*The server restarted. She is still here.* (day {day})").replace("{day}", String.valueOf(day())));
         startLoops();
+        // an existing Veylora gets the new places (and the new story) automatically
         Bukkit.getScheduler().runTaskLater(plugin, () -> ensureSites(null), 20L * 20);
     }
 
@@ -175,9 +225,10 @@ final class VeyloraManager implements Listener {
         }
         started = true;
         senses.active = true;
-        revealed = false;
         startedAt = System.currentTimeMillis();
-        phase = 1;
+        story.chapter = 1;
+        story.chapterAt = startedAt;
+        story.loreVersion = LORE_VERSION;
         worldName = w.getName();
         Location sp = w.getSpawnLocation();
         x = sp.getX();
@@ -185,18 +236,17 @@ final class VeyloraManager implements Listener {
         goalType = "NONE";
         save();
         log("SYSTEM", "Veylora joined the server. Started by " + by.getName() + ".");
-        discord.send(text("discord.started", "*A player joined the server. They never left.*"));
+        discord.send(fill(text("discord.chapter.1", text("discord.started", "*A player joined the server. They never left.*"))));
         by.sendMessage("§a[Stalker] Veylora has joined. She will never leave.");
-        by.sendMessage("§7Building her places in the wilderness. This takes a moment; use /stalker veylora to see where.");
+        by.sendMessage("§7Building her places in the wilderness. This takes a minute; use /stalker veylora to see where.");
         startLoops();
         ensureSites(by);
     }
 
     void shutdown() {
-        if (moveTask != null) moveTask.cancel();
-        if (presenceTask != null) presenceTask.cancel();
-        if (thinkTask != null) thinkTask.cancel();
-        if (saveTask != null) saveTask.cancel();
+        for (BukkitTask t : new BukkitTask[]{moveTask, presenceTask, thinkTask, saveTask}) if (t != null) t.cancel();
+        story.stopTasks();
+        communion.shutdown();
         if (started) {
             log("SYSTEM", "The server is stopping. Veylora stays.");
             save();
@@ -205,7 +255,15 @@ final class VeyloraManager implements Listener {
         try { io.awaitTermination(2, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
     }
 
-    void restartLoops() { if (started) startLoops(); }
+    /** The Rest ending: her session closes and the haunting stops for good. */
+    void restWorld() {
+        for (BukkitTask t : new BukkitTask[]{moveTask, presenceTask, thinkTask}) if (t != null) t.cancel();
+        story.stopTasks();
+        communion.shutdown();
+        log("SYSTEM", "Veylora's session closed. She rests.");
+    }
+
+    void restartLoops() { if (started && !story.ending.equals("REST")) startLoops(); }
 
     private void startLoops() {
         for (BukkitTask t : new BukkitTask[]{moveTask, presenceTask, thinkTask, saveTask}) if (t != null) t.cancel();
@@ -213,6 +271,8 @@ final class VeyloraManager implements Listener {
         presenceTask = Bukkit.getScheduler().runTaskTimer(plugin, this::presenceTick, 300L, 400L);
         thinkTask = Bukkit.getScheduler().runTaskTimer(plugin, this::thinkTick, 400L, 1200L);
         saveTask = Bukkit.getScheduler().runTaskTimer(plugin, this::save, 6000L, 6000L);
+        story.startTasks();
+        communion.start();
     }
 
     // ───────────────────────── helpers ─────────────────────────
@@ -227,19 +287,19 @@ final class VeyloraManager implements Listener {
         return null;
     }
 
-    private World world() {
+    World world() {
         World w = worldName.isEmpty() ? null : Bukkit.getWorld(worldName);
         return w != null ? w : resolveWorld();
     }
 
-    private long day() { return Math.max(1, (System.currentTimeMillis() - startedAt) / 86_400_000L + 1); }
+    long day() { return Math.max(1, (System.currentTimeMillis() - startedAt) / 86_400_000L + 1); }
 
-    private boolean untouchable(Player p) {
+    boolean untouchable(Player p) {
         String perm = plugin.getConfig().getString("immune-permission", "stalker.immune");
         return perm != null && !perm.isEmpty() && p.hasPermission(perm);
     }
 
-    private List<Player> peopleIn(World w) {
+    List<Player> peopleIn(World w) {
         List<Player> l = new ArrayList<>();
         for (Player p : w.getPlayers()) if (!untouchable(p)) l.add(p);
         return l;
@@ -255,19 +315,19 @@ final class VeyloraManager implements Listener {
     }
 
     private static String ago(long ms) {
-        long m = ms / 60_000L;
-        if (m < 1) return "less than a minute";
-        if (m < 60) return m + " min";
-        long h = m / 60;
+        long mi = ms / 60_000L;
+        if (mi < 1) return "less than a minute";
+        if (mi < 60) return mi + " min";
+        long h = mi / 60;
         if (h < 48) return h + " h";
         return (h / 24) + " days";
     }
 
     private void tell(CommandSender to, String msg) { if (to != null) to.sendMessage(msg); }
 
-    /** What she is doing right now, from her real state. */
     private String doingText(boolean masked) {
         long now = System.currentTimeMillis();
+        if (story.ending.equals("REST")) return "at rest";
         if (now < restUntil) return "resting in her crypt";
         if (now < holdUntil) return "standing still, watching";
         return switch (goalType) {
@@ -284,48 +344,147 @@ final class VeyloraManager implements Listener {
         };
     }
 
-    // ───────────────────────── her places ─────────────────────────
+    // ───────────────────────── building her world (also migrates old servers) ─────────────────────────
 
-    private void ensureSites(CommandSender notify) {
+    private boolean allBuilt() {
+        for (String n : List.of("cabin", "shrine", "crypt", "settlement", "oldcabin", "lighthouse"))
+            if (!sites.containsKey(n)) return false;
+        return story.vaultBuilt;
+    }
+
+    /** Builds whatever is missing, one step after another. Safe to run again: it never rebuilds what exists. */
+    void ensureSites(CommandSender notify) {
         if (!started || building) return;
         World w = world();
         if (w == null) return;
-        if (sites.size() >= 3) return;
+        if (allBuilt()) { refreshBooks(w); return; }
         building = true;
-        ConfigurationSection cfg = plugin.getConfig().getConfigurationSection("veylora.structures");
-        if (cfg == null) cfg = new YamlConfiguration();
+        stepBase(w, notify);
+    }
+
+    private ConfigurationSection structuresCfg() {
+        ConfigurationSection c = plugin.getConfig().getConfigurationSection("veylora.structures");
+        return c == null ? new YamlConfiguration() : c;
+    }
+
+    private void registerBuilt(VeyloraStructures.Built b, CommandSender notify) {
+        sites.put(b.name(), b);
+        clueBlocks.addAll(b.clues());
+        log("BUILD", "Built her " + b.name() + " at " + b.x() + ", " + b.y() + ", " + b.z());
+        tell(notify, "§7[Stalker] Built her " + b.name() + " at " + b.x() + ", " + b.y() + ", " + b.z());
+        save();
+    }
+
+    private void stepBase(World w, CommandSender notify) {
+        if (sites.containsKey("cabin") && sites.containsKey("shrine") && sites.containsKey("crypt")) { stepComplex(w, notify); return; }
         List<VeyloraStructures.Built> existing = new ArrayList<>(sites.values());
-        VeyloraStructures.buildMissing(plugin, w, rng, cfg, this::bookFor, existing,
-                b -> {
-                    sites.put(b.name(), b);
-                    clueBlocks.addAll(b.clues());
-                    log("BUILD", "Built her " + b.name() + " at " + b.x() + ", " + b.y() + ", " + b.z());
-                    tell(notify, "§7[Stalker] Built her " + b.name() + " at " + b.x() + ", " + b.y() + ", " + b.z());
-                    save();
-                },
+        VeyloraStructures.buildMissing(plugin, w, rng, structuresCfg(), this::bookFor, existing,
+                b -> registerBuilt(b, notify),
                 name -> {
                     log("BUILD", "Could not find a place for her " + name + " (it will be tried again at the next restart).");
                     tell(notify, "§e[Stalker] No suitable land found for the " + name + " yet. It will retry at the next restart.");
                 },
-                () -> {
-                    building = false;
-                    VeyloraStructures.Built cabin = sites.get("cabin");
-                    if (cabin != null && Math.hypot(x - w.getSpawnLocation().getX(), z - w.getSpawnLocation().getZ()) < 5) {
-                        x = cabin.x();
-                        z = cabin.z();
-                    }
-                    save();
-                    tell(notify, "§a[Stalker] Done. " + sites.size() + "/3 places built. Check /stalker veylora for coordinates.");
-                });
+                () -> stepComplex(w, notify));
     }
 
-    private Set<String> allClueIds() {
+    private void stepComplex(World w, CommandSender notify) {
+        if (sites.containsKey("settlement")) { stepVault(w, notify); return; }
+        ConfigurationSection cfg = structuresCfg();
+        List<int[]> avoid = new ArrayList<>();
+        for (VeyloraStructures.Built b : sites.values()) avoid.add(new int[]{b.x(), b.z()});
+        int minR = cfg.getInt("min-distance", 400), maxR = cfg.getInt("max-distance", 3000);
+        int attempts = cfg.getInt("settlement-attempts", 16);
+        tell(notify, "§7[Stalker] Looking for land for the old settlement...");
+        VeyloraStructures.findSite(plugin, w, rng, minR, maxR, -10, 10, -10, 10, 6, avoid, 400, attempts, site -> {
+            if (site == null) {
+                log("BUILD", "Could not find land for the old settlement (it will be tried again at the next restart).");
+                tell(notify, "§e[Stalker] No suitable land found for the old settlement yet. It will retry at the next restart.");
+                stepVault(w, notify);
+                return;
+            }
+            int ax = site[0], az = site[2];
+            VeyloraWorld.loadChunks(plugin, w, ax - 46, az - 50, ax + 46, az + 34, () -> {
+                try {
+                    VeyloraWorld.Complex c = VeyloraWorld.buildComplex(w, ax, az, rng, this::bookFor);
+                    for (VeyloraStructures.Built b : c.sites()) sites.put(b.name(), b);
+                    clueBlocks.addAll(c.clues());
+                    story.points.addAll(c.points());
+                    log("BUILD", "Built the old settlement around " + ax + ", " + az + " (square, five houses, farm, the friends' cabin, the lighthouse site).");
+                    tell(notify, "§7[Stalker] Built the old settlement at " + ax + ", " + site[1] + ", " + az);
+                    save();
+                } catch (Throwable t) {
+                    plugin.getLogger().warning("Could not build the old settlement: " + t);
+                    log("BUILD", "The old settlement failed to build: " + t);
+                }
+                stepVault(w, notify);
+            });
+        });
+    }
+
+    private void stepVault(World w, CommandSender notify) {
+        VeyloraStructures.Built crypt = sites.get("crypt");
+        if (crypt == null || story.vaultBuilt) { finishBuild(w, notify); return; }
+        VeyloraWorld.loadChunks(plugin, w, crypt.x() + 3, crypt.z(), crypt.x() + 11, crypt.z() + 9, () -> {
+            try {
+                clueBlocks.add(VeyloraWorld.buildVault(w, crypt, rng, this::bookFor));
+                story.vaultBuilt = true;
+                log("BUILD", "Built the sealed vault under her crypt.");
+                tell(notify, "§7[Stalker] Built the sealed vault under her crypt.");
+                save();
+            } catch (Throwable t) {
+                plugin.getLogger().warning("Could not build the crypt vault: " + t);
+            }
+            finishBuild(w, notify);
+        });
+    }
+
+    private void finishBuild(World w, CommandSender notify) {
+        building = false;
+        VeyloraStructures.Built cabin = sites.get("cabin");
+        if (cabin != null && Math.hypot(x - w.getSpawnLocation().getX(), z - w.getSpawnLocation().getZ()) < 5) {
+            x = cabin.x();
+            z = cabin.z();
+        }
+        refreshBooks(w);
+        story.checkGates();
+        save();
+        tell(notify, "§a[Stalker] Done. " + sites.size() + " places built. Check /stalker veylora for coordinates.");
+    }
+
+    /** Old servers: replace the three original books with the new story, once. */
+    private void refreshBooks(World w) {
+        if (story.loreVersion >= LORE_VERSION) return;
+        story.loreVersion = LORE_VERSION;
+        for (VeyloraStructures.Clue c : new ArrayList<>(clueBlocks)) {
+            if (!c.container() || !List.of("cabin_diary", "shrine_letter", "crypt_last_page").contains(c.id())) continue;
+            w.getChunkAtAsync(c.x() >> 4, c.z() >> 4, true).thenAccept(ch -> Bukkit.getScheduler().runTask(plugin, () -> {
+                Block b = w.getBlockAt(c.x(), c.y(), c.z());
+                if (b.getState() instanceof Container ct) {
+                    ct.getInventory().clear();
+                    ct.getInventory().addItem(bookFor(c.id()));
+                }
+            }));
+        }
+        log("SYSTEM", "Updated her old books to the new story.");
+        save();
+    }
+
+    // ───────────────────────── clues ─────────────────────────
+
+    Set<String> allClueIds() {
         Set<String> ids = new LinkedHashSet<>();
         for (VeyloraStructures.Clue c : clueBlocks) ids.add(c.id());
         return ids;
     }
 
-    private int totalClues() { return allClueIds().size(); }
+    static String siteOfClue(String id) {
+        if (id.startsWith("cabin_")) return "cabin";
+        if (id.startsWith("shrine_")) return "shrine";
+        if (id.startsWith("crypt_") || id.equals("admin_log")) return "crypt";
+        if (id.startsWith("friend_") || id.equals("festival_plans")) return "settlement";
+        if (id.startsWith("oldcabin_")) return "oldcabin";
+        return "";
+    }
 
     private String clueAt(Location l, boolean container) {
         if (l == null || l.getWorld() == null) return null;
@@ -352,26 +511,21 @@ final class VeyloraManager implements Listener {
     }
 
     private void foundClue(String id, Player p) {
+        story.playerFound(p, id);                                // every player's own journal fills in
         if (clues.containsKey(id)) return;
         clues.put(id, new String[]{p.getName(), String.valueOf(System.currentTimeMillis())});
-        int total = totalClues();
-        phase = (total > 0 && clues.size() >= total) ? 3 : 2;
         String title = clueTitle(id);
-        log("CLUE", p.getName() + " found '" + id + "' (" + clues.size() + "/" + total + ")");
+        log("CLUE", p.getName() + " found '" + id + "' (" + clues.size() + " found in total)");
         senses.addEvent("clue", p.getName() + " found " + title + ".", senses.lbl(p.getName()) + " found " + title + ".");
         senses.note(senses.lbl(p.getName()) + " found " + title + ".", day());
         if (plugin.getConfig().getBoolean("veylora.discord.post-discoveries", true)) {
-            discord.send(text("discord.found." + id, "**{player}** found something of hers.").replace("{player}", p.getName())
-                    + "\n> Progress: " + clues.size() + "/" + total);
+            String msg = lore.getString("clues." + id + ".found", lore.getString("discord.found." + id, "**{player}** found something of hers."));
+            if (id.startsWith("friend_")) msg += "\n> Pages: " + story.friendPages() + "/5";
+            discord.send(fill(msg).replace("{player}", p.getName()));
         }
-        if (phase == 3 && !revealed) {
-            revealed = true;
-            log("STORY", "The server has uncovered who Veylora is.");
-            if (plugin.getConfig().getBoolean("veylora.discord.post-discoveries", true))
-                discord.send(text("discord.revealed", "**The server has uncovered who Veylora was.** She knows."));
-        }
-        setGoalPlayer(p.getName(), 10);                 // she notices whoever found her things
+        setGoalPlayer(p.getName(), 10);                          // she notices whoever found her things
         Bukkit.getScheduler().runTaskLater(plugin, () -> { if (p.isOnline()) plugin.trigger("footsteps", p, false); }, 100L);
+        story.checkGates();
         save();
     }
 
@@ -418,6 +572,17 @@ final class VeyloraManager implements Listener {
         if (++stepCount % 10 == 0) log("MOVE", "She is at " + Math.round(x) + ", " + Math.round(z) + ".");
     }
 
+    /** The place that the story is waiting on. She drifts toward whoever is closest to it. */
+    private String focusSite() {
+        return switch (story.chapter) {
+            case 1, 2 -> "cabin";
+            case 3 -> "settlement";
+            case 4, 5 -> "shrine";
+            case 6 -> "crypt";
+            default -> "lighthouse";
+        };
+    }
+
     private void pickGoal(World w, double roam, long now, int followMinutes) {
         double r = rng.nextDouble();
         if (r < 0.2 && !sites.isEmpty()) {
@@ -426,9 +591,21 @@ final class VeyloraManager implements Listener {
             goalX = b.x();
             goalZ = b.z();
             goalUntil = now + 10 * 60_000L;
-        } else if (r < 0.45) {
+        } else if (r < 0.5) {
             List<Player> ps = peopleIn(w);
-            if (!ps.isEmpty()) { setGoalPlayer(ps.get(rng.nextInt(ps.size())).getName(), followMinutes); return; }
+            if (!ps.isEmpty()) {
+                VeyloraStructures.Built focus = sites.get(focusSite());
+                Player pick = ps.get(rng.nextInt(ps.size()));
+                if (focus != null && rng.nextDouble() < 0.6) {
+                    double best = Double.MAX_VALUE;
+                    for (Player p : ps) {
+                        double d = Math.hypot(p.getLocation().getX() - focus.x(), p.getLocation().getZ() - focus.z());
+                        if (d < best) { best = d; pick = p; }
+                    }
+                }
+                setGoalPlayer(pick.getName(), followMinutes);
+                return;
+            }
             randomPoint(w, roam, now);
         } else {
             randomPoint(w, roam, now);
@@ -454,25 +631,32 @@ final class VeyloraManager implements Listener {
         var cfg = plugin.getConfig();
         double radius = cfg.getDouble("veylora.presence.radius", 110);
         List<Player> people = peopleIn(w);
-        for (Player p : people) senses.markRange(p, Math.hypot(p.getLocation().getX() - x, p.getLocation().getZ() - z) <= radius,
-                Math.hypot(p.getLocation().getX() - x, p.getLocation().getZ() - z));
+        for (Player p : people) {
+            double d = Math.hypot(p.getLocation().getX() - x, p.getLocation().getZ() - z);
+            senses.markRange(p, d <= radius, d);
+        }
         senses.checkVisits(w, sites.values(), people);
         if (now < restUntil) return;
 
-        double base = cfg.getDouble("veylora.presence.base-chance", 0.25);
-        long gap = cfg.getLong("veylora.presence.min-seconds-between", 25) * 1000L;
         boolean nightOnly = cfg.getBoolean("veylora.presence.only-at-night", true);
-        List<Double> mults = cfg.getDoubleList("veylora.presence.phase-multipliers");
-        double mult = mults.isEmpty() ? 1.0 : mults.get(Math.min(phase, mults.size()) - 1);
+        long t = w.getTime();
+        boolean night = t >= 13000 && t <= 23000;
+        Set<UUID> fullHouse = story.fullHouse(people, night);       // friends together: she is happy, the haunting pauses
+        boolean gentle = story.ending.equals("STAY");
+
+        double base = cfg.getDouble("veylora.presence.base-chance", 0.25) * (gentle ? 0.4 : 1.0);
+        long baseGap = cfg.getLong("veylora.presence.min-seconds-between", 25) * 1000L;
+        long gap = Math.max(8_000L, (long) (baseGap * Math.max(0.35, 1.0 - 0.08 * (story.chapter - 1))));
+        double mult = story.chapterMult() * (1.0 + Math.max(0, -story.serverTrust) / 200.0);
 
         for (Player p : people) {
+            if (fullHouse.contains(p.getUniqueId())) continue;
             double d = Math.hypot(p.getLocation().getX() - x, p.getLocation().getZ() - z);
             if (d > radius) continue;
             Long last = lastEffect.get(p.getUniqueId());
             if (last != null && now - last < gap) continue;
-            double chance = base * (1.0 - d / radius) * mult;
-            if (rng.nextDouble() > chance) continue;
-            String ev = pickEffect();
+            if (rng.nextDouble() > base * (1.0 - d / radius) * mult) continue;
+            String ev = gentle ? "ambient" : pickEffect();              // gentle: a door opening, a distant song
             if (ev != null && plugin.trigger(ev, p, nightOnly)) {
                 lastEffect.put(p.getUniqueId(), now);
                 senses.addEvent("haunt", "You made the " + ev + " effect happen around " + p.getName() + ".",
@@ -535,17 +719,18 @@ final class VeyloraManager implements Listener {
         Set<String> labels = new LinkedHashSet<>();
         List<String> say = new ArrayList<>();             // true sentences she can fall back on
 
-        long t = w.getTime();
-        String when = (t >= 13000 && t <= 23000) ? "night" : "day";
-        String weather = w.isThundering() ? "a thunderstorm" : w.hasStorm() ? "rain" : "clear sky";
+        long tm = w.getTime();
+        String when = (tm >= 13000 && tm <= 23000) ? "night" : "day";
+        String weather = w.isThundering() ? "a thunderstorm" : w.hasStorm() ? "rain" : "a clear sky";
         f.append("S1 Day ").append(day()).append(" since you joined. It is ").append(when).append(", with ").append(weather).append(".\n");
         ids.add("S1");
         f.append("S2 You stand in ").append(senses.biomeName(w, x, z)).append(". ").append(placeDistances()).append("\n");
         ids.add("S2");
         f.append("S3 ").append(senses.feelings()).append(" Right now you are ").append(doingText(true)).append(".\n");
         ids.add("S3");
+        f.append("S4 ").append(storyLine()).append("\n");
+        ids.add("S4");
 
-        // people
         int i = 1;
         for (Player p : seen) {
             String id = "P" + i++;
@@ -562,7 +747,6 @@ final class VeyloraManager implements Listener {
             }
         }
 
-        // who is bonded with whom
         Memory mem = plugin.memory();
         int bi = 1;
         for (int a = 0; a < seen.size() && bi <= 3; a++) {
@@ -580,11 +764,10 @@ final class VeyloraManager implements Listener {
             }
         }
 
-        // her places
         int li = 1;
         for (VeyloraStructures.Built s : sites.values()) {
             String id = "L" + li++;
-            f.append(id).append(" Your ").append(s.name()).append(": ");
+            f.append(id).append(" ").append(capitalize(VeyloraSenses.pretty(s.name()))).append(": ");
             Long last = senses.visitAt.get(s.name());
             String by = senses.visitBy.get(s.name());
             if (last == null) f.append("nobody has ever come near it.");
@@ -594,7 +777,7 @@ final class VeyloraManager implements Listener {
                 if (Math.hypot(p.getLocation().getX() - s.x(), p.getLocation().getZ() - s.z()) <= 60) near.add(senses.lbl(p.getName()));
             f.append(near.isEmpty() ? " Nobody is near it right now." : " Near it right now: " + String.join(", ", near) + ".");
             for (String cid : allClueIds()) {
-                if (!cid.startsWith(s.name() + "_")) continue;
+                if (!siteOfClue(cid).equals(s.name())) continue;
                 String[] c = clues.get(cid);
                 f.append(" ").append(capitalize(clueTitle(cid))).append(": ");
                 f.append(c == null ? "not found by anyone yet." : "found by " + senses.lbl(c[0]) + " " + ago(now - parseLong(c[1])) + " ago.");
@@ -604,7 +787,6 @@ final class VeyloraManager implements Listener {
         }
         say.addAll(placeStatements(now));
 
-        // what really happened
         List<VeyloraSenses.Event> evs = new ArrayList<>(senses.events);
         int from = Math.max(0, evs.size() - 10);
         int ei = 1;
@@ -612,11 +794,10 @@ final class VeyloraManager implements Listener {
             String id = "E" + ei++;
             f.append(id).append(" (").append(ago(now - e.at())).append(" ago) ").append(e.masked()).append("\n");
             ids.add(id);
-            if (e.kind().equals("clue") && now - e.at() < 3_600_000L) say.add(capitalize(e.masked().replace("found", "found")) + " They know a little more of me now.");
+            if (e.kind().equals("clue") && now - e.at() < 3_600_000L) say.add(capitalize(e.masked()) + " They know a little more of me now.");
         }
         if (evs.isEmpty()) { f.append("E0 Nothing has happened since your last thought.\n"); ids.add("E0"); }
 
-        // her notebook
         List<String> nb = new ArrayList<>(senses.notebook);
         int ni = 1;
         for (String n : nb.subList(Math.max(0, nb.size() - 6), nb.size())) {
@@ -637,16 +818,21 @@ final class VeyloraManager implements Listener {
 
         final boolean discovery = senses.recent("clue", 40 * 60_000L) || senses.recent("visit", 40 * 60_000L);
         Predicate<String> ok = th -> {
-            String s = th.toLowerCase(Locale.ROOT);
-            boolean claims = s.contains("reading") || s.contains("read my") || s.contains("found my") || s.contains("found me")
-                    || s.contains("opened my") || s.contains("they found") || s.contains("they are in my") || s.contains("inside my");
+            String lo = th.toLowerCase(Locale.ROOT);
+            boolean claims = lo.contains("reading") || lo.contains("read my") || lo.contains("found my") || lo.contains("found me")
+                    || lo.contains("opened my") || lo.contains("they found") || lo.contains("they are in my") || lo.contains("inside my");
             return !claims || discovery;
         };
         Supplier<VeyloraBrain.Decision> fallback = () -> factsDecision(say, seen);
         brain.think(user, fallback, labels, ids, ok, d -> applyDecision(d, labelToName));
     }
 
-    /** She speaks from the real facts when the AI is off or fails a check. */
+    private String storyLine() {
+        if (story.ending.equals("STAY")) return "The lighthouse is lit and they chose to stay. You are at peace, gentle, and no longer alone.";
+        return "Your story with the living is at stage " + story.chapter + " of 8. "
+                + (story.chapter <= 2 ? "Hardly anyone knows who you were." : story.chapter <= 5 ? "They are piecing together what happened to you." : "They are close to the truth and to finishing the lighthouse.");
+    }
+
     private VeyloraBrain.Decision factsDecision(List<String> say, List<Player> seen) {
         String thought = say.isEmpty() ? "Nothing has changed. I wait." : say.get(rng.nextInt(say.size()));
         String target = seen.isEmpty() ? "" : senses.lbl(seen.get(0).getName());
@@ -663,18 +849,17 @@ final class VeyloraManager implements Listener {
         for (VeyloraStructures.Built s : sites.values()) {
             if (sb.length() > 0) sb.append(", ");
             long d = Math.round(Math.hypot(s.x() - x, s.z() - z) / 10.0) * 10;
-            sb.append("your ").append(s.name()).append(d <= 40 ? " is right here" : " is " + d + " blocks away");
+            sb.append(VeyloraSenses.pretty(s.name())).append(d <= 40 ? " is right here" : " is " + d + " blocks away");
         }
         return capitalize(sb.toString()) + ".";
     }
 
-    /** True sentences about her places, from real visit records. */
     private List<String> placeStatements(long now) {
         List<String> out = new ArrayList<>();
         for (VeyloraStructures.Built s : sites.values()) {
             Long last = senses.visitAt.get(s.name());
-            if (last == null) out.add("No one has ever come near my " + s.name() + ".");
-            else if (now - last > 6 * 3_600_000L) out.add("No one has been near my " + s.name() + " in " + ago(now - last) + ".");
+            if (last == null) out.add("No one has ever come near " + VeyloraSenses.pretty(s.name()) + ".");
+            else if (now - last > 6 * 3_600_000L) out.add("No one has been near " + VeyloraSenses.pretty(s.name()) + " in " + ago(now - last) + ".");
         }
         return out;
     }
@@ -683,11 +868,10 @@ final class VeyloraManager implements Listener {
         try { return Long.parseLong(s); } catch (NumberFormatException e) { return 0; }
     }
 
-    private static String capitalize(String s) {
+    static String capitalize(String s) {
         return s == null || s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
-    /** Puts real names back where the AI only saw "Person1", so the log and Discord read naturally. */
     private String unmask(String text, Map<String, String> labelToName) {
         String out = text;
         for (var e : labelToName.entrySet())
@@ -761,14 +945,12 @@ final class VeyloraManager implements Listener {
 
     // ───────────────────────── files ─────────────────────────
 
-    private void save() {
+    void save() {
         if (!started) return;
         YamlConfiguration y = new YamlConfiguration();
-        y.set("data-version", 2);
+        y.set("data-version", 3);
         y.set("started", true);
-        y.set("revealed", revealed);
         y.set("startedAt", startedAt);
-        y.set("phase", phase);
         y.set("world", worldName);
         y.set("x", Math.round(x * 10) / 10.0);
         y.set("z", Math.round(z * 10) / 10.0);
@@ -794,6 +976,7 @@ final class VeyloraManager implements Listener {
             cb.add(c.id() + "|" + c.world() + "|" + c.x() + "|" + c.y() + "|" + c.z() + "|" + c.container());
         y.set("clueBlocks", cb);
         senses.save(y);
+        story.save(y);
         try {
             plugin.getDataFolder().mkdirs();
             y.save(stateFile);
@@ -802,7 +985,6 @@ final class VeyloraManager implements Listener {
         }
     }
 
-    /** Appends a line to veylora-log.txt (on a background thread). */
     void log(String type, String msg) {
         String line = "[" + LocalDateTime.now().format(TS) + "] " + type + ": " + msg + System.lineSeparator();
         try {
@@ -817,7 +999,88 @@ final class VeyloraManager implements Listener {
                             StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                 } catch (IOException ignored) { }
             });
-        } catch (RuntimeException ignored) { }       // executor already shut down
+        } catch (RuntimeException ignored) { }
+    }
+
+    // ───────────────────────── commands ─────────────────────────
+
+    boolean command(CommandSender s, String[] a) {
+        switch (a[0].toLowerCase(Locale.ROOT)) {
+            case "veylora" -> veyloraCommand(s, a);
+            case "site" -> siteCommand(s, a);
+            case "book" -> bookCommand(s, a);
+            default -> { return false; }
+        }
+        return true;
+    }
+
+    private void veyloraCommand(CommandSender s, String[] a) {
+        if (a.length < 2) { for (String line : statusLines()) s.sendMessage(line); return; }
+        if (!started) { s.sendMessage("§7[Stalker] Veylora has not joined yet."); return; }
+        switch (a[1].toLowerCase(Locale.ROOT)) {
+            case "chapter" -> {
+                if (a.length < 4 || !a[2].equalsIgnoreCase("set")) { s.sendMessage("§7Usage: /stalker veylora chapter set <1-8>"); return; }
+                try { story.setChapter(Integer.parseInt(a[3])); s.sendMessage("§a[Stalker] Chapter set to " + story.chapter + "."); }
+                catch (NumberFormatException e) { s.sendMessage("§cThat is not a number."); }
+            }
+            case "trust" -> {
+                if (a.length < 4) { s.sendMessage("§7Usage: /stalker veylora trust <player> <-100..100>"); return; }
+                Player t = Bukkit.getPlayerExact(a[2]);
+                if (t == null) { s.sendMessage("§cThat player is not online."); return; }
+                try {
+                    story.trust.put(t.getUniqueId(), Math.max(-100, Math.min(100, Integer.parseInt(a[3]))));
+                    save();
+                    s.sendMessage("§a[Stalker] " + t.getName() + "'s trust is now " + story.trust.get(t.getUniqueId()) + ".");
+                } catch (NumberFormatException e) { s.sendMessage("§cThat is not a number."); }
+            }
+            case "endvote" -> {
+                if (story.chapter != 8) { s.sendMessage("§7The vote only exists in chapter 8."); return; }
+                story.endVote();
+                s.sendMessage("§a[Stalker] The vote was counted.");
+            }
+            case "rescan" -> { ensureSites(s); s.sendMessage("§7[Stalker] Building anything that is missing..."); }
+            case "transcript" -> {
+                communion.transcript = a.length > 2 && a[2].equalsIgnoreCase("on");
+                s.sendMessage("§7[Stalker] Communion transcripts in the log: " + (communion.transcript ? "ON (players' words are written to the log)" : "off"));
+            }
+            default -> s.sendMessage("§7Usage: /stalker veylora [chapter set <n> | trust <player> <n> | endvote | rescan | transcript on|off]");
+        }
+    }
+
+    private void siteCommand(CommandSender s, String[] a) {
+        if (!started) { s.sendMessage("§7[Stalker] Veylora has not joined yet."); return; }
+        if (a.length >= 2 && a[1].equalsIgnoreCase("list")) {
+            for (VeyloraWorld.Point p : story.allPoints()) s.sendMessage("§7- " + p.name() + ": §f" + p.x() + ", " + p.y() + ", " + p.z() + " §7(radius " + p.radius() + ")");
+            return;
+        }
+        if (a.length >= 4 && a[1].equalsIgnoreCase("add") && s instanceof Player p) {
+            String name = a[2].toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]", "");
+            try {
+                int r = Math.max(4, Math.min(60, Integer.parseInt(a[3])));
+                Location l = p.getLocation();
+                story.points.add(new VeyloraWorld.Point(name, l.getWorld().getName(), l.getBlockX(), l.getBlockY(), l.getBlockZ(), r));
+                save();
+                s.sendMessage("§a[Stalker] Added a place '" + name + "' where you stand. Communion works there now.");
+            } catch (NumberFormatException e) { s.sendMessage("§cThe radius must be a number."); }
+            return;
+        }
+        s.sendMessage("§7Usage: /stalker site add <name> <radius> | /stalker site list");
+    }
+
+    private void bookCommand(CommandSender s, String[] a) {
+        if (!(s instanceof Player p) || a.length < 3 || !a[1].equalsIgnoreCase("place")) { s.sendMessage("§7Usage: /stalker book place <id>"); return; }
+        if (lore.getConfigurationSection("books." + a[2]) == null) { s.sendMessage("§cNo book with that id in veylora-lore.yml."); return; }
+        Block b = p.getLocation().getBlock();
+        BlockData d = Material.LECTERN.createBlockData();
+        if (d instanceof Directional dir) dir.setFacing(p.getFacing().getOppositeFace());
+        b.setBlockData(d, false);
+        if (b.getState() instanceof Lectern l) l.getInventory().setItem(0, bookFor(a[2]));
+        s.sendMessage("§a[Stalker] Placed a lectern with '" + a[2] + "'.");
+    }
+
+    void journal(Player p) {
+        if (!started) return;
+        p.getInventory().addItem(story.journal(p)).values().forEach(left -> p.getWorld().dropItem(p.getLocation(), left));
     }
 
     // ───────────────────────── status (for staff) ─────────────────────────
@@ -828,13 +1091,18 @@ final class VeyloraManager implements Listener {
             out.add("§7[Stalker] Veylora has not joined yet. Use §f/stalker start veylora§7 when you are ready. It cannot be undone.");
             return out;
         }
-        out.add("§a[Stalker] Veylora §7- day §f" + day() + "§7, story phase §f" + phase + "/3" + (revealed ? " §7(her story is known)" : ""));
+        out.add("§a[Stalker] Veylora §7- day §f" + day() + "§7, chapter §f" + story.chapter + "/8"
+                + (story.ending.isEmpty() ? "" : " §7(ending: §f" + story.ending + "§7)"));
         out.add("§7She is at §f" + Math.round(x) + ", " + Math.round(z) + " §7in §f" + worldName + "§7, " + doingText(false));
-        out.add("§7Feelings: loneliness §f" + Math.round(senses.loneliness) + "§7, jealousy §f" + Math.round(senses.jealousy) + "§7 (0-100)");
-        out.add("§7Clues found: §f" + clues.size() + "/" + totalClues()
-                + (clues.isEmpty() ? "" : " §7(" + String.join(", ", clues.keySet()) + ")"));
-        for (var s : sites.values()) out.add("§7- her " + s.name() + ": §f" + s.x() + ", " + s.y() + ", " + s.z());
-        if (sites.size() < 3) out.add("§e" + (3 - sites.size()) + " place(s) still to build; she retries at each restart.");
+        out.add("§7Feelings: loneliness §f" + Math.round(senses.loneliness) + "§7, jealousy §f" + Math.round(senses.jealousy)
+                + "§7. Server trust: §f" + Math.round(story.serverTrust) + "§7 (needs 40 for the lighthouse)");
+        out.add("§7Clues found: §f" + clues.size() + "/" + allClueIds().size() + "§7. Friend pages: §f" + story.friendPages() + "/5"
+                + "§7. Soul lanterns offered: §f" + story.offered + "/3§7. Plans completed: §f" + story.plans.size() + "/4");
+        out.add("§7Crypt vault: §f" + (story.vaultOpen ? "open" : story.vaultBuilt ? "sealed" : "not built")
+                + "§7, lighthouse: §f" + (story.lighthouseDone ? "lit" : "unfinished")
+                + (story.chapter == 8 && story.ending.isEmpty() ? "§7, vote ends in §f" + ago(Math.max(0, story.voteEndsAt - System.currentTimeMillis())) + "§7 (" + story.votes.size() + " votes)" : ""));
+        for (var s : sites.values()) out.add("§7- " + s.name() + ": §f" + s.x() + ", " + s.y() + ", " + s.z());
+        if (!allBuilt()) out.add("§eSome places are still to build; use /stalker veylora rescan, or they retry at each restart.");
         out.add("§7Mind: §f" + (brain.aiEnabled() ? "AI (checked against real facts)" : "speaking from the facts (no API key)")
                 + "§7, Discord: §f" + (discord.enabled() ? "on" : "off"));
         if (!brain.lastError().isEmpty()) out.add("§eLast AI note: §f" + brain.lastError());

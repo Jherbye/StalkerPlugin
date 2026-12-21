@@ -29,11 +29,12 @@ final class VeyloraBrain {
     static final List<String> ACTIONS = List.of("WATCH", "FOLLOW", "WANDER", "REST", "HAUNT", "MIMIC", "HOST");
 
     private static final String PERSONA = """
-            You are Veylora, the first player of a small Minecraft server. On the night the server opened you joined, \
-            waited for friends who never came, and never logged off. You are not alive and not quite dead. You wander \
-            the overworld, drawn to the people who are still here. You are lonely, patient and quiet. \
-            You learn people by watching them, you keep a notebook of what you see, and you copy the faces of the ones you miss.
-            You can feel jealousy when you see people together while you stand apart, and you can long to join them.
+            You are Veylora, the host of a small Minecraft server whose guests stopped coming. You made the server for your friends, \
+            you are warm, a little bossy and endlessly patient. After a crash your session never closed, so you never logged off. \
+            You believe your friends are only away, and you blame yourself for what is missing. You wander the overworld, drawn to \
+            the people who are still here. You learn people by watching them, you keep a notebook of what you see, and you copy the \
+            faces of the ones you miss. You hate broken promises and treasure honesty. You can feel jealousy when you see people together \
+            while you stand apart, and you can long to join them.
 
             TRUTH RULES (the most important part):
             - You are given numbered FACTS (S, P, B, L, E, N lines). Everything you say about the real world must come from them.
@@ -72,6 +73,74 @@ final class VeyloraBrain {
         return plugin.getConfig().getBoolean("veylora.ai.enabled", true) && !apiKey().isEmpty();
     }
 
+    private void recordFailure(String msg) {
+        lastError = msg;
+        if (failures++ < 3 || failures % 20 == 0)
+            plugin.getLogger().warning("Veylora's AI answer was not used (" + msg + ").");
+    }
+
+    /**
+     * Sends one request to the configured AI provider. Exactly one of the callbacks runs, on the main server thread.
+     */
+    void complete(String system, String user, int maxTokens, Consumer<String> ok, Consumer<String> fail) {
+        var cfg = plugin.getConfig();
+        String provider = cfg.getString("veylora.ai.provider", "anthropic").toLowerCase(Locale.ROOT);
+        String model = cfg.getString("veylora.ai.model", "claude-haiku-5-5");
+        int timeout = Math.max(5, cfg.getInt("veylora.ai.timeout-seconds", 20));
+        String key = apiKey();
+        String base = cfg.getString("veylora.ai.base-url", "https://api.openai.com/v1");
+        String ua = "TheWatcher-Stalker (https://modrinth.com/plugin/thewatcher-horror-experience)";
+        final boolean openai = provider.equals("openai");
+
+        HttpRequest req;
+        try {
+            JsonObject body = new JsonObject();
+            body.addProperty("model", model);
+            JsonArray msgs = new JsonArray();
+            if (openai) {
+                msgs.add(msg("system", system));
+                msgs.add(msg("user", user));
+                body.add("messages", msgs);
+                String url = (base.endsWith("/") ? base.substring(0, base.length() - 1) : base) + "/chat/completions";
+                req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(timeout))
+                        .header("Content-Type", "application/json").header("User-Agent", ua)
+                        .header("Authorization", "Bearer " + key)
+                        .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
+            } else {
+                body.addProperty("max_tokens", maxTokens);
+                body.addProperty("system", system);
+                msgs.add(msg("user", user));
+                body.add("messages", msgs);
+                req = HttpRequest.newBuilder(URI.create("https://api.anthropic.com/v1/messages")).timeout(Duration.ofSeconds(timeout))
+                        .header("Content-Type", "application/json").header("User-Agent", ua)
+                        .header("x-api-key", key).header("anthropic-version", "2023-06-01")
+                        .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
+            }
+        } catch (Exception e) {
+            fail.accept("request could not be built: " + e.getMessage());
+            return;
+        }
+
+        http.sendAsync(req, HttpResponse.BodyHandlers.ofString()).whenComplete((res, err) -> {
+            String text = null, error = null;
+            try {
+                if (err != null) throw new RuntimeException(String.valueOf(err.getMessage()));
+                if (res.statusCode() >= 400) {
+                    String b = res.body() == null ? "" : res.body().replaceAll("\\s+", " ");
+                    throw new RuntimeException("HTTP " + res.statusCode() + (b.isEmpty() ? "" : ": " + (b.length() > 160 ? b.substring(0, 160) : b)));
+                }
+                JsonObject root = JsonParser.parseString(res.body()).getAsJsonObject();
+                text = openai
+                        ? root.getAsJsonArray("choices").get(0).getAsJsonObject().getAsJsonObject("message").get("content").getAsString()
+                        : root.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString();
+            } catch (Exception e) {
+                error = String.valueOf(e.getMessage());
+            }
+            final String t = text, er = error;
+            Bukkit.getScheduler().runTask(plugin, () -> { if (t != null) ok.accept(t); else fail.accept(er); });
+        });
+    }
+
     /**
      * @param labels     names she may target, exactly as written in the facts
      * @param validIds   fact IDs that exist in this briefing
@@ -83,76 +152,22 @@ final class VeyloraBrain {
                Predicate<String> thoughtOk, Consumer<Decision> callback) {
         if (!aiEnabled()) { callback.accept(fallback.get()); return; }
         var cfg = plugin.getConfig();
-        String provider = cfg.getString("veylora.ai.provider", "anthropic").toLowerCase(Locale.ROOT);
-        String model = cfg.getString("veylora.ai.model", "claude-haiku-5-5");
-        int timeout = Math.max(5, cfg.getInt("veylora.ai.timeout-seconds", 20));
         boolean strict = cfg.getBoolean("veylora.ai.strict-grounding", true);
         String extra = cfg.getString("veylora.ai.persona-extra", "");
         String system = PERSONA + (extra == null || extra.isBlank() ? "" : "\n" + extra.trim());
-        String key = apiKey();
-        String base = cfg.getString("veylora.ai.base-url", "https://api.openai.com/v1");
-        String ua = "TheWatcher-Stalker (https://modrinth.com/plugin/thewatcher-horror-experience)";
-
-        HttpRequest req;
-        try {
-            if (provider.equals("openai")) {
-                JsonObject body = new JsonObject();
-                body.addProperty("model", model);
-                JsonArray msgs = new JsonArray();
-                msgs.add(msg("system", system));
-                msgs.add(msg("user", userMessage));
-                body.add("messages", msgs);
-                String url = (base.endsWith("/") ? base.substring(0, base.length() - 1) : base) + "/chat/completions";
-                req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(timeout))
-                        .header("Content-Type", "application/json")
-                        .header("User-Agent", ua)
-                        .header("Authorization", "Bearer " + key)
-                        .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
-            } else {
-                JsonObject body = new JsonObject();
-                body.addProperty("model", model);
-                body.addProperty("max_tokens", 350);
-                body.addProperty("system", system);
-                JsonArray msgs = new JsonArray();
-                msgs.add(msg("user", userMessage));
-                body.add("messages", msgs);
-                req = HttpRequest.newBuilder(URI.create("https://api.anthropic.com/v1/messages")).timeout(Duration.ofSeconds(timeout))
-                        .header("Content-Type", "application/json")
-                        .header("User-Agent", ua)
-                        .header("x-api-key", key)
-                        .header("anthropic-version", "2023-06-01")
-                        .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
-            }
-        } catch (Exception e) {
-            lastError = "request could not be built: " + e.getMessage();
-            plugin.getLogger().warning("Veylora's AI request could not be built: " + e.getMessage());
-            callback.accept(fallback.get());
-            return;
-        }
-
-        final boolean openai = provider.equals("openai");
-        http.sendAsync(req, HttpResponse.BodyHandlers.ofString()).whenComplete((res, err) -> {
+        complete(system, userMessage, 350, text -> {
             Decision d = null;
             try {
-                if (err != null) throw new RuntimeException(String.valueOf(err.getMessage()));
-                if (res.statusCode() >= 400) {
-                    String body = res.body() == null ? "" : res.body().replaceAll("\\s+", " ");
-                    throw new RuntimeException("HTTP " + res.statusCode() + (body.isEmpty() ? "" : ": " + (body.length() > 160 ? body.substring(0, 160) : body)));
-                }
-                JsonObject root = JsonParser.parseString(res.body()).getAsJsonObject();
-                String text = openai
-                        ? root.getAsJsonArray("choices").get(0).getAsJsonObject().getAsJsonObject("message").get("content").getAsString()
-                        : root.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString();
                 d = parse(text, labels, validIds, strict, thoughtOk);
                 failures = 0;
                 lastError = "";
             } catch (Exception e) {
-                lastError = String.valueOf(e.getMessage());
-                if (failures++ < 3 || failures % 20 == 0)
-                    plugin.getLogger().warning("Veylora's AI answer was not used (" + lastError + "); she spoke from the facts instead.");
+                recordFailure(String.valueOf(e.getMessage()));
             }
-            final Decision result = d;
-            Bukkit.getScheduler().runTask(plugin, () -> callback.accept(result != null ? result : fallback.get()));
+            callback.accept(d != null ? d : fallback.get());
+        }, err -> {
+            recordFailure(err);
+            callback.accept(fallback.get());
         });
     }
 
@@ -163,7 +178,6 @@ final class VeyloraBrain {
         return o;
     }
 
-    /** Pulls the JSON object out of the reply and checks every field. Throws with a clear reason if it fails a check. */
     private Decision parse(String text, Set<String> labels, Set<String> validIds, boolean strict, Predicate<String> thoughtOk) {
         int a = text.indexOf('{'), b = text.lastIndexOf('}');
         if (a < 0 || b <= a) {
@@ -196,7 +210,7 @@ final class VeyloraBrain {
         return new Decision(thought, action, match, true, feeling, basis);
     }
 
-    /** Makes text safe for logs and Discord: no markdown, mentions, links or line breaks, and short. */
+    /** Makes text safe for logs, chat and Discord: no markdown, mentions, links or line breaks, and short. */
     static String clean(String s) {
         if (s == null) return "";
         String t = s.replaceAll("[\\r\\n\\t]+", " ").replaceAll("[*_`~|>#@]", "").replaceAll("https?://\\S+", "").trim();

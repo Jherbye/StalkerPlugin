@@ -142,7 +142,7 @@ final class VeyloraStructures {
     }
 
     /** Small helper for placing blocks relative to an origin. */
-    private static final class P {
+    static final class P {
         final World w; final int ox, oy, oz; final Random rng;
         P(World w, int ox, int oy, int oz, Random rng) { this.w = w; this.ox = ox; this.oy = oy; this.oz = oz; this.rng = rng; }
 
@@ -180,6 +180,11 @@ final class VeyloraStructures {
                         if (!bl.getType().isAir()) bl.setType(Material.AIR, false);
                     }
                     for (int y = h + 1; y <= oy; y++) w.getBlockAt(wx, y, wz).setType(Material.DIRT, false);
+                    int yy = Math.min(h, oy);                       // never build on open water: fill it in
+                    while (yy > w.getMinHeight() && w.getBlockAt(wx, yy, wz).isLiquid()) {
+                        w.getBlockAt(wx, yy, wz).setType(Material.DIRT, false);
+                        yy--;
+                    }
                 }
             }
         }
@@ -195,7 +200,7 @@ final class VeyloraStructures {
         return it;
     }
 
-    private static void stash(Block b, ItemStack... items) {
+    static void stash(Block b, ItemStack... items) {
         if (b.getState() instanceof Container c) c.getInventory().addItem(items);
     }
 

@@ -142,8 +142,8 @@ final class VeyloraSenses implements Listener {
                 boolean fresh = last == null || now - last > 20 * 60_000L || !p.getName().equals(visitBy.get(b.name()));
                 visitAt.put(b.name(), now);
                 visitBy.put(b.name(), p.getName());
-                if (fresh) addEvent("visit", p.getName() + " came near her " + b.name() + ".",
-                        lbl(p.getName()) + " came near your " + b.name() + ".");
+                if (fresh) addEvent("visit", p.getName() + " came near " + pretty(b.name()) + ".",
+                        lbl(p.getName()) + " came near " + pretty(b.name()) + ".");
             }
         }
     }
@@ -183,6 +183,18 @@ final class VeyloraSenses implements Listener {
         Map<UUID, Double> m = mem.bond.get(a.getUniqueId());
         Double v = m == null ? null : m.get(b.getUniqueId());
         return v == null ? 0 : v;
+    }
+
+    static String pretty(String site) {
+        return switch (site) {
+            case "cabin" -> "your cabin";
+            case "shrine" -> "the shrine";
+            case "crypt" -> "your crypt";
+            case "settlement" -> "the old settlement";
+            case "oldcabin" -> "the friends' cabin";
+            case "lighthouse" -> "the unfinished lighthouse";
+            default -> "the " + site;
+        };
     }
 
     static String level(double v) { return v < 25 ? "low" : v < 55 ? "moderate" : v < 80 ? "high" : "overwhelming"; }

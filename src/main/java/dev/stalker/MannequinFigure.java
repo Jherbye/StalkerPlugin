@@ -38,5 +38,7 @@ final class MannequinFigure implements FigureHandle {
 
     @Override public void moveTo(Location to) { m.teleport(to); }
 
+    @Override public void wave() { m.swingMainHand(); }
+
     @Override public void remove() { m.remove(); }
 }

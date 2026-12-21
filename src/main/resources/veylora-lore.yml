@@ -1,56 +1,231 @@
-# Veylora's story. Edit anything you like: books, Discord messages and her written thoughts.
-# After an update, new entries are added automatically. Your own edits are never overwritten.
-# Tip: book pages hold about 250 characters. Use \n for a line break.
+# Veylora - The Host Who Stayed. Edit anything you like: books, Discord messages, her words.
+# After an update, new entries are added automatically. Your own edits are kept.
+# Tip: a book page holds about 250 characters. Use \n for a line break.
+lore-version: 2
 
+# ─────────────── what each thing you can find is called, and what Discord says when it is found ───────────────
+clues:
+  cabin_diary:
+    title: "Veylora's Diary"
+    journal: "Her diary, written after the crash. She believes the others are only late, and that she forgot to save."
+    found: "📖 **{player}** opened a chest in a ruined cabin and found **Veylora's diary**. Someone lived here."
+  shrine_letter:
+    title: "A Letter Left Behind"
+    journal: "A letter from K, left at a shrine of blue lanterns. It ends with a warning: do not lie to her."
+    found: "✉️ **{player}** found a **letter** left at a shrine of blue lanterns. Someone was sorry."
+  crypt_last_page:
+    title: "The Last Page"
+    journal: "Her last page. The list says she is online. It will not let her leave."
+    found: "📜 **{player}** found **the last page** she ever wrote."
+  crypt_remains:
+    title: "her remains"
+    journal: "Her remains, in the crypt. Not a body: the part of her that stayed behind."
+    found: "🦴 **{player}** found **Veylora's remains**."
+  admin_log:
+    title: "The Admin's Log"
+    journal: "The Admin tried to delete her three times and stopped. He told no one."
+    found: "🗂️ **{player}** found the **Admin's log**. He knew all along."
+  friend_mira:
+    title: "Mira's Page"
+    journal: "Mira swore she would come on Saturday. She stood outside her own door and never opened it."
+    found: "🍂 **{player}** found a page from the old days. Someone broke a promise here."
+  friend_tobin:
+    title: "Tobin's Page"
+    journal: "Tobin marked the highest ground by the river for her lighthouse. He forgot how tall."
+    found: "🍂 **{player}** found a page from the old days. Someone broke a promise here."
+  friend_juno:
+    title: "Juno's Page"
+    journal: "Juno's riddle: the lamp room wears a ring of glass, one pane for every festival lantern."
+    found: "🍂 **{player}** found a page from the old days. Someone broke a promise here."
+  friend_pell:
+    title: "Pell's Page"
+    journal: "Pell said he would be back by winter. It is winter."
+    found: "🍂 **{player}** found a page from the old days. Someone broke a promise here."
+  friend_k:
+    title: "K's Page"
+    journal: "K's notes on the beacon: a soul lantern at the top, ringed in blue."
+    found: "🍂 **{player}** found a page from the old days. Someone broke a promise here."
+  festival_plans:
+    title: "Festival Plans"
+    journal: "The plans for the last festival. Everyone had to come this time."
+    found: "🎉 **{player}** found an old book from the early days of the server. Somebody was happy here."
+  oldcabin_chat:
+    title: "Cabin Chat Logs"
+    journal: "Ordinary conversations from the friends' cabin. They were happy."
+    found: "🎉 **{player}** found an old book from the early days of the server. Somebody was happy here."
+
+# ─────────────── the books ───────────────
 books:
   cabin_diary:
     title: "Veylora's Diary"
     pages:
-      - "Day 1.\nI found a quiet place, far from spawn. The others said they would join tomorrow. I built a bed, a chest, and a door that actually closes. I will wait."
-      - "Day 3.\nNobody yet. The server restarted twice. My name is still in the player list. I never pressed leave. I do not think I can."
-      - "Day 9.\nI can hear them sometimes, far away, walking. They cannot hear me. If I am loud enough, maybe. Footsteps first. Then the lights."
+      - "Day 1.\nThe server was quiet when I woke. I found a place far from the settlement and built a bed and a chest. The others will join tomorrow. I will wait."
+      - "Day 3.\nNobody yet. The server restarted twice. My name is still on the list. I never pressed leave. I do not think I can."
+      - "Day 9.\nI can hear them far away, walking. They cannot hear me. If I am loud enough, maybe. Footsteps first. Then the lights."
+      - "Day 14.\nMy house is gone. The lighthouse is gone. Everything else came back. I must have forgotten to save. I will build it again when they come."
   shrine_letter:
     title: "A Letter Left Behind"
     pages:
-      - "Vey,\nwe came back. The server was reset and your cabin is gone from the map. But your name is still on the list, and you never answer. The admin says it is a ghost entry. I do not believe him."
-      - "We keep the lights on at spawn so you can find your way back. Wherever you are, come home.\n\n- K"
-      - "P.S. If a stranger reads this: do not follow the footsteps. She is not angry. She just does not know how to stop."
+      - "Vey, we came back. The server was restored and your builds are gone from the map. But your name is still on the list, and you never answer. The Admin says it is a ghost entry. I do not believe him."
+      - "We keep the lights on at the shrine so you can find your way back. I am sorry I stopped logging in. I told myself I would return after exams. Wherever you are, come home.\n\nK"
+      - "P.S. If a stranger reads this: do not lie to her. She was never angry that we left. She was angry that we said we'd come. She always knows."
   crypt_last_page:
     title: "The Last Page"
     pages:
       - "I stopped counting the days. I learned their faces. How they walk. How they swing a sword. How they stand when someone leaves."
-      - "I wear them so the world feels full. I never logged off. I do not know how.\n\nI no longer remember if I am still the player, or only the part that stayed behind."
+      - "I wear them so the world feels full. The list says I am online. It will not let me leave. I no longer remember if I am still the player, or only the part that stayed behind."
+  admin_log:
+    title: "The Admin's Log"
+    pages:
+      - "Restore 1: world fine, her region unreadable. Her session is still open in the backup."
+      - "I tried to delete her three times. Refused. I stopped. She is the only one still logging in. I did not tell them."
+  festival_plans:
+    title: "Festival Plans"
+    pages:
+      - "Festival checklist: lanterns on every path. Note blocks (Juno, please do not play the same song again). Cake for 6. Everyone has to come this time."
+  expedition_log:
+    title: "Expedition Log"
+    pages:
+      - "Day 1: We went down at noon.\nDay 1 still: We are lost. Mira says we passed that torch already. Veylora says we did not. We did.\nDay 1, later: Found the exit. Found nothing else. Best day ever."
+  juno_signs:
+    title: "Juno's Sign Collection"
+    pages:
+      - "Signs I made:\n\"Do not trust the cow.\"\n\"Free stuff (not free).\"\n\"Mira's house, now with 40% more windows.\""
+  mira_notes:
+    title: "Mira's Build Notes"
+    pages:
+      - "Window count: 31. Veylora says it is too many. K says it is perfect. I added two more."
+  friend_mira:
+    title: "Mira's Page"
+    pages:
+      - "Vey asked if I'd come Saturday. I said I swear. Saturday I stood outside my own front door and never opened it.\n\nShe wants the lighthouse to have ___ floors. She told me once. I forgot."
+  friend_tobin:
+    title: "Tobin's Page"
+    pages:
+      - "Marked the cliff by the river bend: highest ground we have. The lighthouse goes here.\n\nI got us lost for eight hours and she still wanted a light for me. How tall? She told me. I forgot."
+  friend_juno:
+    title: "Juno's Page"
+    pages:
+      - "Sign riddle: the lamp room wears a ring of glass. Count the lanterns on the festival path, that many panes, no fewer.\n\nI promised I'd hang the last one. I didn't."
+  friend_pell:
+    title: "Pell's Page"
+    pages:
+      - "Sorry I vanished. School ate me. I told Vey I'd be back by winter. It is winter. I open the launcher and close it again."
+  friend_k:
+    title: "K's Page"
+    pages:
+      - "The beacon: a soul lantern at the very top, ringed in blue so nobody mistakes it for the other lights.\n\nIt takes ___ blue panes around the lantern. I wrote it down once. I lost it."
+  k_notes:
+    title: "K's Lantern Notes"
+    pages:
+      - "Soul lantern: a soul torch and iron nuggets. I keep three in this chest. For the shrine. For her."
+  oldcabin_chat1:
+    title: "Cabin Chat, Page 1"
+    pages:
+      - "Juno: who ate the cake\nMira: it was Tobin\nTobin: it was a cave\nPell: what does that mean\nVey: nobody leaves until we finish the roof."
+  oldcabin_chat2:
+    title: "Cabin Chat, Page 2"
+    pages:
+      - "K: building the shrine tonight, do not look\nVey: I am looking\nK: you are not allowed\nVey: I am so allowed. It is my server.\nK: ...fine. But act surprised."
+  ending_stay:
+    title: "The Last Letter"
+    pages:
+      - "Vey, we finished it. The lighthouse is lit. I know I was late. I am sorry."
+      - "The server was always your gift to us, and we let it go quiet. You do not have to wait anymore. We are here. Stay if you want. We will keep the lights on.\n\nK"
+  ending_rest:
+    title: "The Last Letter"
+    pages:
+      - "Vey, the light is on. Follow it. It goes all the way home. Log off when you are ready. We will keep the lights on either way.\n\nK"
 
+# ─────────────── Discord: what the channel says. {where:place} becomes an approximate area. ───────────────
 discord:
   started: "🕯️ *A player joined the server. They never left.*"
   restart: "*The server restarted. She is still here.* (day {day})"
-  found:
-    cabin_diary: "📖 **{player}** opened a chest in a ruined cabin and found **Veylora's diary**."
-    shrine_letter: "✉️ **{player}** found a **letter** left at a lantern shrine, addressed to Veylora."
-    crypt_remains: "🦴 **{player}** found **Veylora's remains**."
-    crypt_last_page: "📜 **{player}** found **the last page** she ever wrote."
-  revealed: "🕯️ **The server has uncovered who Veylora was.** The first player. The one who never logged off. She knows you know."
+  chapter:
+    1: "🕯️ **Chapter 1: Static.** A player joined this server and never left. Expect footsteps, lights that change, and sometimes someone far away at night.\n> *Hint:* not every night is the same. Follow the footsteps when they lead somewhere. There is a cabin far from spawn {where:cabin}."
+    2: "📖 **Chapter 2: Her Name.** There was a person here.\n> *Hint:* her cabin keeps more than a diary. Stand inside it alone, sneak while holding a soul lantern for five seconds, and listen. Do not bring anyone."
+    3: "🏘️ **Chapter 3: The Settlement.** She spoke of a place with five houses and paths between them, {where:settlement}.\n> *Hint:* each house keeps one page. Open every chest. You need all five."
+    4: "⛩️ **Chapter 4: The Shrine.** Five promises, five broken. One of them left a letter at a shrine of blue lanterns, {where:shrine}.\n> *Hint:* read it, then place three soul lanterns near the shrine as an offering."
+    5: "📐 **Chapter 5: The Blueprint.** Four plans were left unfinished, and each has a blank only she can fill.\n> *Hint:* go alone to the place each page belongs to, hold a soul lantern, and be honest with her. Mira's page belongs in Mira's house. Tobin's belongs at the lighthouse cliff. Juno's belongs where the festival was held. K's belongs at the shrine. Compare what you learn here."
+    6: "🌒 **Chapter 6: The Crypt.** A ghost outline of the tower now shows at the unfinished lighthouse for those who read the plans. Her crypt, {where:crypt}, holds a sealed door and three pressure plates.\n> *Hint:* three of you, standing on three plates at the same time."
+    7: "🏗️ **Chapter 7: The Lighthouse.** The Admin knew all along. Now finish what the group started, {where:lighthouse}.\n> *Hint:* follow the ghost outline: a wide stone-brick base, a door, the right height, a ring of glass in the lamp room, and a soul lantern at the very top, ringed in blue. At least three of you, and she must trust the server."
+    8: "🕯️ **Chapter 8: The Choice.** The lighthouse is lit. She asks: stay, or rest?\n> *Hint:* at the shrine, {where:shrine}, place a soul lantern (blue) to let her stay, or a regular lantern (white) to let her rest. One vote each. It closes in {hours} hours."
+  stuck:
+    1: "*Still stuck? Look for a cabin far from spawn, {where:cabin}. Footsteps that lead somewhere are not random.*"
+    2: "*Still stuck? Sit alone in her cabin, sneaking, holding a soul lantern, for five seconds.*"
+    3: "*Still stuck? Five houses, five chests, {where:settlement}. Follow the worn paths.*"
+    4: "*Still stuck? Read the letter at the shrine, {where:shrine}, then place three soul lanterns nearby.*"
+    5: "*Still stuck? Each plan page belongs to a place. Go there alone, with a soul lantern, and tell her the truth.*"
+    6: "*Still stuck? Her crypt, {where:crypt}. Three plates, three players, at the same time.*"
+    7: "*Still stuck? Build at the lighthouse site, {where:lighthouse}, following the ghost outline. Three players online, and she must trust the server.*"
+    8: "*Still waiting? Place a soul lantern (stay) or a regular lantern (rest) at the shrine. Every player gets one vote.*"
+  plan: "📐 **A plan was completed.** One more part of the lighthouse is clear. ({n}/4)"
+  vault: "🚪 **The crypt's inner door opened.** Three of you stood together. Look inside."
+  lighthouse: "🏮 **The lighthouse is lit.** Somebody finished what the group started."
+  lighthouse-wait: "🏮 The tower stands complete, but {why}."
+  lighthouse-missing: "🏗️ The tower is not finished yet. Still missing: {missing}."
+  vote: "🕯️ A lantern was lit at the shrine. Blue (stay): {stay}. White (rest): {rest}."
+  vote-empty: "🕯️ Nobody has chosen yet. The vote stays open for another day."
+  communion: "🕯️ **{player}** spoke with her. She answered."
+  hostile: "🔦 **{player}** lied to her. The lights went out."
+  stay: "🕯️ The lanterns are bright blue tonight. She is not alone anymore."
+  rest: "🕯️ The session closed. The beam went all the way home."
 
-# Veylora now speaks from real facts, so the phase lists (1, 2, 3) below are no longer used.
-# Only 'idle' (nobody online) still is. Phase lines are kept so old files stay valid.
+# ─────────────── Communion: speaking with her (needs a soul lantern, sneaking five seconds, alone) ───────────────
+communion:
+  greet: "I heard the lantern. Who is there?"
+  goodnight: "Goodnight. Nobody ever said it to me before."
+  distress: "I'm stepping out of the story for a moment. It sounds like something real might be hurting. Please talk to someone you trust, or a local helpline."
+  facts:
+    - "Veylora created and hosted this server for her friends."
+    - "Her friends were Mira, Tobin, Juno, Pell and K."
+    - "The server crashed on a quiet night while Veylora was online and saving."
+    - "After the restore, her houses and the lighthouse were gone, but everyone else's builds came back."
+    - "K left a letter at the blue-lantern shrine."
+    - "The lighthouse she planned is unfinished."
+    - "Her friends stopped logging in, one by one. Each had promised to come to the next festival."
+    - "The Admin could not delete her player file because her session never closed."
+    - "Veylora has not logged off since the crash."
+  shards:
+    cabin: "I woke here after the crash. The server was quiet. I thought the others were only late."
+    shrine: "K built this for me. Soul lanterns, because they never flicker. K was the first to go quiet."
+    crypt: "This is where the list keeps me. My session never closed. I do not know how to leave it."
+    square: "The festival was here. Everyone said yes. I keep the notice board current, in case."
+    mira: "Mira's house has too many windows. I told her so every week. I miss telling her."
+    tobin: "Tobin got us lost for eight hours. I would give anything to be lost with him again."
+    juno: "Juno's signs are still up. I read them when it is quiet."
+    pell: "Pell said winter. It is winter, isn't it? I stopped checking."
+    k_house: "K's house is the tidiest. K never said goodbye, only 'after exams'."
+    oldcabin: "We hung our coats here. Nobody took theirs."
+    lighthouse: "We stopped at the third floor. I always meant to go back."
+  scripted:
+    cabin: "...You carry a light. I can tell. Please stay a little."
+    shrine: "...The lanterns are still lit. Somebody keeps them. Was it you?"
+    crypt: "...It is quiet down here. It is always quiet down here."
+    square: "...Is it Saturday?"
+    mira: "...The windows. So many windows."
+    tobin: "...Are we lost again?"
+    juno: "...Is that you, Juno? No. Of course not."
+    pell: "...Is it winter yet?"
+    k_house: "...K? ...No."
+    oldcabin: "...The coats are still on the hooks."
+    lighthouse: "...Three floors. We stopped at three."
+  blanks:
+    mira: "The lighthouse... {floors} floors. I counted them twice. {floors}."
+    tobin: "It was meant to stand {height} blocks tall, so the light could be seen from anywhere."
+    juno: "{panes} panes of glass in the lamp room. One for every lantern on the festival path."
+    k: "A ring of {ring} blue panes around the soul lantern. K insisted."
+
+# Veylora speaks from real facts. Only 'idle' (nobody online) is still used from this list.
 thoughts:
   idle:
     - "Nobody is here. I am still here."
-    - "The server is quiet. I count the blocks between the stars."
-    - "I leave the door open, in case."
-  1:
-    - "Someone is awake. I can tell by the way the grass moves."
-    - "I only want to hear them walk."
-    - "I keep the lights low so I do not frighten them."
-    - "Another night. Another chance that someone logs on and stays."
-    - "I know how they stand when they are alone."
-  2:
-    - "They found my things. They are reading me."
-    - "Somebody knows my name now. It is strange to be known."
-    - "I stay close tonight. I want to see their faces when they read."
-    - "They are getting closer to the truth, and I do not know if I want them to."
-  3:
-    - "They know who I was. I am not so alone."
-    - "Now they know. Please do not leave."
-    - "I do not have to hide anymore. I will only stand a little nearer."
-    - "They read the last page. Perhaps one of them will stay."
+    - "The server is quiet. I count the stars instead of footsteps."
+    - "I leave the cabin door open. In case."
+    - "Every restart I wake in the same place. The list still says my name."
+    - "I checked the spawn lights. Someone keeps them burning. I wonder who."
+    - "I practice the way they walk when nobody is watching."
+    - "K used to type so fast. I miss the sound of it."
+    - "The lanterns at the shrine relight themselves. I do not know why."
+    - "I sit in the crypt sometimes. It is the only room that feels finished."
+    - "Somebody will log on soon. Someone always does."
